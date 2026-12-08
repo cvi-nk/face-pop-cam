@@ -205,7 +205,8 @@
 </section>
 <section id="sCol" class="sheet" hidden>
   <header><h2>Colours</h2><button class="ib side" title="Move panel to other side" aria-label="Move panel to other side">⇄</button><button class="ib close" aria-label="Close">✕</button></header>
-    <div class="row"><span class="lbl"><span>Palette</span></span><select id="palette" class="chips" aria-label="Palette"><option value="classic">Classic</option><option value="comic">Comic</option><option value="neon">Neon</option><option value="news">Newspaper</option><option value="blueprint">Blueprint</option><option value="custom">Custom</option></select></div>
+    <div class="row"><span class="lbl"><span>Palette</span></span><select id="palette" class="chips" aria-label="Palette"><option value="natural">True to life</option><option value="classic" selected>Classic</option><option value="comic">Comic</option><option value="neon">Neon</option><option value="news">Newspaper</option><option value="blueprint">Blueprint</option><option value="custom">Custom</option></select></div>
+    <label class="row"><span class="lbl"><span>Dot colour strength</span><span class="val"></span></span><input id="colSat" type="range" min="0" max="200" value="100" data-fmt="pct1"></label>
     <h3>Dot inks</h3>
     <div class="colours"><label>Ink 1<input id="colC" type="color" class="pal" value="#00a0e1"></label><label>Ink 2<input id="colM" type="color" class="pal" value="#e6007d"></label><label>Ink 3<input id="colY" type="color" class="pal" value="#ffe100"></label><label>Ink 4<input id="colK" type="color" class="pal" value="#1e1c1e"></label></div>
     <h3>Other</h3>
@@ -343,6 +344,10 @@ const darkPaper = () => {
   return 0.299 * r + 0.587 * g + 0.114 * b < 110;
 };
 const PALETTES = {
+  // Ideal process inks on white paper: multiplied together they rebuild the
+  // camera's own colours instead of tinting them.
+  natural:   { colC: "#00ffff", colM: "#ff00ff", colY: "#ffff00", colK: "#141414",
+               colPaper: "#ffffff", colInk: "#121014", lnCol: "#ffffff" },
   classic:   { colC: "#00a0e1", colM: "#e6007d", colY: "#ffe100", colK: "#1e1c1e",
                colPaper: "#f4efe2", colInk: "#121014", lnCol: "#ffffff" },
   comic:     { colC: "#1f5fbf", colM: "#e2231a", colY: "#ffd400", colK: "#151515",
@@ -363,7 +368,9 @@ function halftone(x, y, w, h, dot, colour, pop = false) {
   const sw = Math.max(1, Math.ceil(w / f)), sh = Math.max(1, Math.ceil(h / f));
   tmp.width = sw; tmp.height = sh;
   tctx.imageSmoothingEnabled = true;
-  if (pop) tctx.filter = "saturate(1.8) contrast(1.15)";  // punchier pop colours
+  const sat = +$("colSat").value / 100;
+  tctx.filter = pop ? `saturate(${(1.8 * sat).toFixed(2)}) contrast(1.15)`   // punchier pop colours
+                    : `saturate(${sat.toFixed(2)})`;
   tctx.drawImage(video, x, y, w, h, 0, 0, sw, sh);
   tctx.filter = "none";
   const px = tctx.getImageData(0, 0, sw, sh).data;
