@@ -265,10 +265,10 @@
     <label class="row"><span class="lbl"><span>Zoom up / down</span><span class="val"></span></span><input id="zoomY" type="range" min="-100" max="100" value="0"></label>
     <h3>Capture</h3>
     <div class="row"><span class="lbl"><span>Mode</span></span><select id="capMode" class="chips" aria-label="Capture mode"><option value="live">Live video</option><option value="still">Still photo when eyes are in the box</option></select></div>
-    <label class="row"><span class="lbl"><span>Eye box size</span><span class="val"></span></span><input id="capBox" type="range" min="15" max="80" value="40" data-fmt="pct1"></label>
+    <label class="row"><span class="lbl"><span>Star spacing &amp; target size</span><span class="val"></span></span><input id="capBox" type="range" min="15" max="80" value="40" data-fmt="pct1"></label>
     <label class="row"><span class="lbl"><span>Hold still for</span><span class="val"></span></span><input id="capHold" type="range" min="200" max="3000" step="100" value="800" data-fmt="ms"></label>
     <label class="row"><span class="lbl"><span>Show the still for</span><span class="val"></span></span><input id="capShow" type="range" min="3" max="120" value="15" data-fmt="sec"></label>
-    <p style="font-size:13px;opacity:.75;line-height:1.4;margin:0">In still mode the screen shows the plain camera with a thin white box. When someone holds both eyes in the box, the app takes a still (kept in memory only, never saved) and shows it with all the effects, then goes back to the camera. The box sits on the golden ratio: right of centre on a landscape screen, above centre on a portrait one.</p>
+    <p style="font-size:13px;opacity:.75;line-height:1.4;margin:0">In still mode the screen shows the plain camera with two yellow stars. When someone holds their eyes on the stars, the app takes a still (kept in memory only, never saved) and shows it with all the effects, then goes back to the camera. The stars sit on the golden ratio: right of centre on a landscape screen, above centre on a portrait one.</p>
     <h3>Cut-out shadow &amp; echo</h3>
     <div class="row"><span class="lbl"><span>Shift applies to</span></span><select id="mTarget" class="chips" aria-label="Shift applies to"><option value="paper">Paper colours</option><option value="backdrop">Backdrop</option><option value="both">Paper + backdrop</option><option value="all">Everything</option></select></div>
     <label class="row"><span class="lbl"><span>Cut-out offset left / right</span><span class="val"></span></span><input id="mOffX" type="range" min="-25" max="25" value="0"></label>
@@ -291,7 +291,7 @@ import { FaceLandmarker, ImageSegmenter, FilesetResolver } from
   "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
 
 const WASM = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm";
-const APP_VERSION = "2026-12-08g";   // bump on every release
+const APP_VERSION = "2026-12-08h";   // bump on every release
 
 // Version check: fetch the page fresh (skipping every cache) and compare.
 document.getElementById("verNow").textContent = APP_VERSION;
@@ -1730,14 +1730,19 @@ function aimFrame() {
   const b = eyeBox(), inside = lastFaces.some(p => eyesIn(p, b));
   if (!inside) capSince = 0; else if (!capSince) capSince = now;
   const prog = capSince ? Math.min(1, (now - capSince) / +$("capHold").value) : 0;
-  const lw = Math.max(1.5, Math.min(W, H) / 400);
+  // Two yellow stars mark where the eyes go; they grow and glow while held.
+  const r = b.h * 0.42 * (1 + 0.35 * prog), cy = b.y + b.h / 2;
   ctx.save();
-  ctx.strokeStyle = "rgba(255,255,255,0.9)"; ctx.lineWidth = lw;
-  ctx.strokeRect(b.x, b.y, b.w, b.h);
-  if (prog > 0) {                                       // fills in while the eyes hold still
-    ctx.fillStyle = `rgba(255,255,255,${0.18 * prog})`; ctx.fillRect(b.x, b.y, b.w, b.h);
-    ctx.lineWidth = lw * 2.5; ctx.strokeStyle = "#fff";
-    ctx.beginPath(); ctx.moveTo(b.x, b.y + b.h); ctx.lineTo(b.x + b.w * prog, b.y + b.h); ctx.stroke();
+  ctx.fillStyle = "#ffc400";
+  ctx.shadowColor = prog > 0 ? "rgba(255,240,150,0.95)" : "rgba(0,0,0,0.45)";
+  ctx.shadowBlur = prog > 0 ? r * (0.4 + 0.8 * prog) : r * 0.25;
+  for (const cx of [b.x + b.w * 0.25, b.x + b.w * 0.75]) {
+    ctx.beginPath();
+    for (let i = 0; i < 10; i++) {
+      const ang = -Math.PI / 2 + i * Math.PI / 5, rr = i % 2 ? r * 0.4 : r;
+      ctx.lineTo(cx + Math.cos(ang) * rr, cy + Math.sin(ang) * rr);
+    }
+    ctx.closePath(); ctx.fill();
   }
   ctx.restore();
   if (prog >= 1) {                                      // take the still
