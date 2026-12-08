@@ -259,6 +259,9 @@
     <label class="check"><input id="dispWake" type="checkbox" class="sw" checked> <span>Keep screen on</span></label>
     <label class="check"><input id="dispIdle" type="checkbox" class="sw" checked> <span>Fade buttons when not in use</span></label>
     <p style="font-size:13px;opacity:.75;line-height:1.4">Art mode hides all buttons and goes full screen. Tap the picture to get the buttons back.</p>
+    <h3>App version</h3>
+    <p style="font-size:13px;opacity:.75;line-height:1.4;margin:0">This copy: <b id="verNow"></b> <span id="verNew"></span></p>
+    <div class="btns"><button id="verReload" type="button">Reload app</button></div>
 </section>
 </div>
 <script type="module">
@@ -266,6 +269,30 @@ import { FaceLandmarker, ImageSegmenter, FilesetResolver } from
   "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
 
 const WASM = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm";
+const APP_VERSION = "2026-12-08b";   // bump on every release
+
+// Version check: fetch the page fresh (skipping every cache) and compare.
+document.getElementById("verNow").textContent = APP_VERSION;
+async function latestVersion() {
+  const r = await fetch("./?v=" + Date.now(), { cache: "no-store" });
+  const m = (await r.text()).match(/APP_VERSION = "([^"]+)"/);
+  return m && m[1];
+}
+async function checkUpdate() {
+  try {
+    const v = await latestVersion();
+    if (v && v !== APP_VERSION) {
+      document.getElementById("verNew").textContent = "· newer version " + v + " available";
+      document.getElementById("verReload").textContent = "Update now";
+    } else document.getElementById("verNew").textContent = "· up to date";
+  } catch { document.getElementById("verNew").textContent = ""; }
+}
+document.getElementById("verReload").onclick = async () => {
+  // Refill the browser cache with the newest page, then reload onto it.
+  try { await fetch("./", { cache: "reload" }); } catch {}
+  location.reload();
+};
+setTimeout(checkUpdate, 4000);
 const HAIR_MODEL = "https://storage.googleapis.com/mediapipe-models/image_segmenter/hair_segmenter/float32/latest/hair_segmenter.tflite";
 const SEG_MODEL = "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite";
 const MODEL = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task";
