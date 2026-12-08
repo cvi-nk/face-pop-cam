@@ -263,6 +263,12 @@
     <label class="row"><span class="lbl"><span>Zoom</span><span class="val"></span></span><input id="zoom" type="range" min="100" max="400" value="100" data-fmt="pct1"></label>
     <label class="row"><span class="lbl"><span>Zoom left / right</span><span class="val"></span></span><input id="zoomX" type="range" min="-100" max="100" value="0"></label>
     <label class="row"><span class="lbl"><span>Zoom up / down</span><span class="val"></span></span><input id="zoomY" type="range" min="-100" max="100" value="0"></label>
+    <h3>Cut-out shadow &amp; echo</h3>
+    <label class="row"><span class="lbl"><span>Cut-out offset left / right</span><span class="val"></span></span><input id="mOffX" type="range" min="-25" max="25" value="0"></label>
+    <label class="row"><span class="lbl"><span>Cut-out offset up / down</span><span class="val"></span></span><input id="mOffY" type="range" min="-25" max="25" value="0"></label>
+    <label class="row"><span class="lbl"><span>Cut-out delay</span><span class="val"></span></span><input id="mDelay" type="range" min="0" max="2000" step="50" value="0" data-fmt="ms"></label>
+    <label class="row"><span class="lbl"><span>Trail</span><span class="val"></span></span><input id="mTrail" type="range" min="0" max="100" value="0" data-fmt="pct1"></label>
+    <p style="font-size:13px;opacity:.75;line-height:1.4;margin:0">Offset shifts the person cut-out, so the backdrop leaves a coloured shadow beside you even when still. Cut-out delay makes the backdrop and other cut-out layers lag behind you. Trail leaves fading afterimages when you move.</p>
     <label class="check"><input id="dispAuto" type="checkbox" class="sw" checked> <span>Start camera automatically</span></label>
     <label class="check"><input id="dispGal" type="checkbox" class="sw"> <span>Open in art mode</span></label>
     <label class="check"><input id="dispWake" type="checkbox" class="sw" checked> <span>Keep screen on</span></label>
@@ -278,7 +284,7 @@ import { FaceLandmarker, ImageSegmenter, FilesetResolver } from
   "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
 
 const WASM = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm";
-const APP_VERSION = "2026-12-08d";   // bump on every release
+const APP_VERSION = "2026-12-08e";   // bump on every release
 
 // Version check: fetch the page fresh (skipping every cache) and compare.
 document.getElementById("verNow").textContent = APP_VERSION;
@@ -1113,7 +1119,7 @@ document.querySelectorAll("input.pal").forEach(el =>
 document.querySelectorAll("#ui input[type=range]").forEach(r => {
   const v = r.closest(".row")?.querySelector(".val");
   if (!v || v.id) return;   // size and black levels update their own
-  const show = () => v.textContent = r.dataset.fmt === "pct" ? (r.value / 10) + "%" : r.dataset.fmt === "pct1" ? r.value + "%" : r.dataset.fmt === "deg" ? r.value + "°" : r.value;
+  const show = () => v.textContent = r.dataset.fmt === "pct" ? (r.value / 10) + "%" : r.dataset.fmt === "pct1" ? r.value + "%" : r.dataset.fmt === "deg" ? r.value + "°" : r.dataset.fmt === "ms" ? (r.value / 1000).toFixed(2) + " s" : r.value;
   r.addEventListener("input", show); show();
 });
 
@@ -1127,18 +1133,58 @@ const bgOut = document.createElement("canvas"), bgOctx = bgOut.getContext("2d");
 let bandMap = null;   // per-pixel colour band from the background layer (-1 = person)
 const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map(v => (v + 0.5) / 16);
 
+// Trail: blend in the previous finished frames, so movement leaves fading
+// afterimages.
+const trCv = document.createElement("canvas"), trCtx = trCv.getContext("2d");
+function trail() {
+  const t = +$("mTrail").value / 100, W = out.width, H = out.height;
+  if (t > 0 && trCv.width === W && trCv.height === H) {
+    ctx.save(); ctx.globalAlpha = t * 0.92; ctx.drawImage(trCv, 0, 0); ctx.restore();
+  }
+  if (t > 0) {
+    if (trCv.width !== W || trCv.height !== H) { trCv.width = W; trCv.height = H; }
+    trCtx.drawImage(out, 0, 0);
+  } else if (trCv.width) trCv.width = 0;
+}
 function updatePersonMask(now) {
   if (!segmenter) return;
   segmenter.segmentForVideo(rawSrc, now, res => {
     const m = res.confidenceMasks && res.confidenceMasks[0];
     if (!m) return;
     const data = m.getAsFloat32Array();
+    // Cut-out delay: keep recent masks and use the one from <delay> ms ago,
+    // so the backdrop and other cut-out layers lag behind the person.
+    const delay = +$("mDelay").value;
+    let slot;
+    if (maskHist.length && maskHist[0].data.length !== data.length) maskHist.length = 0;
+    // reuse the oldest buffer once it's no longer needed
+    while (maskHist.length > 1 && maskHist[1].t <= now - delay) slot = maskHist.shift();
+    if (!slot || maskHist.length > 90) slot = maskHist.length > 90 ? maskHist.shift() : { data: new Float32Array(data.length) };
+    slot.data.set(data); slot.t = now;
+    maskHist.push(slot);
+    const use = maskHist[0];          // oldest kept = the one ~delay ms ago
     if (!personMask || personMask.data.length !== data.length)
       personMask = { data: new Float32Array(data.length), w: m.width, h: m.height };
-    personMask.data.set(data);
+    // Cut-out offset: shift the cut-out (as seen on screen) so a coloured
+    // "shadow" of the person sits beside them even when they stand still.
+    const src = delay ? use.data : data, w = m.width, h = m.height;
+    let dx = Math.round(+$("mOffX").value / 100 * w), dy = Math.round(+$("mOffY").value / 100 * h);
+    if (out.classList.contains("mirror")) dx = -dx;
+    if (!dx && !dy) personMask.data.set(src);
+    else {
+      const o = personMask.data;
+      for (let y = 0; y < h; y++) {
+        const sy = y - dy;
+        for (let x = 0; x < w; x++) {
+          const sx = x - dx;
+          o[y * w + x] = sx >= 0 && sx < w && sy >= 0 && sy < h ? src[sy * w + sx] : 0;
+        }
+      }
+    }
     personMask.cv = null;   // alpha canvas rebuilt on demand
   });
 }
+const maskHist = [];
 // A mask {data, w, h} as a small canvas whose alpha is the confidence, so it can
 // be scaled up smoothly with drawImage.
 function maskCanvas(mk) {
@@ -1696,6 +1742,7 @@ function drawFrame() {
       if (soft && softLines) blurBackground();
       if ($("wsOn").checked) washLayer();
       if (ol && olTop) drawOutlines();       // on top of everything
+      trail();
     }
   }
 }
