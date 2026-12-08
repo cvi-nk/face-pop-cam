@@ -156,13 +156,15 @@
 </section>
 <section id="sBg" class="sheet" hidden>
   <header><h2>Backdrop</h2><input id="bgOn" type="checkbox" class="sw" checked aria-label="Show Backdrop"><button class="ib side" title="Move panel to other side" aria-label="Move panel to other side">⇄</button><button class="ib close" aria-label="Close">✕</button></header>
+    <div class="row"><span class="lbl"><span>Colours</span></span><select id="bgMode" class="chips" aria-label="Colours"><option value="pal">3 colours + tints</option><option value="orig">Original colours</option></select></div>
+    <label class="row bgOrig"><span class="lbl"><span>Number of colours</span><span class="val"></span></span><input id="bgK" type="range" min="2" max="24" value="6"></label>
     <label class="row"><span class="lbl"><span>Simplify</span><span class="val"></span></span><input id="bgBlur" type="range" min="0" max="24" value="10"></label>
     <label class="row"><span class="lbl"><span>Pixel size</span><span class="val"></span></span><input id="bgPix" type="range" min="1" max="16" value="3"></label>
-    <label class="row"><span class="lbl"><span>Tint lightness</span><span class="val"></span></span><input id="bgTint" type="range" min="10" max="90" value="50"></label>
-    <label class="row"><span class="lbl"><span>Tint amount</span><span class="val"></span></span><input id="bgAmt" type="range" min="0" max="100" value="50"></label>
+    <label class="row bgPal"><span class="lbl"><span>Tint lightness</span><span class="val"></span></span><input id="bgTint" type="range" min="10" max="90" value="50"></label>
+    <label class="row bgPal"><span class="lbl"><span>Tint amount</span><span class="val"></span></span><input id="bgAmt" type="range" min="0" max="100" value="50"></label>
     <label class="row"><span class="lbl"><span>Brightness</span><span class="val"></span></span><input id="bgShift" type="range" min="-50" max="50" value="0"></label>
     <label class="row"><span class="lbl"><span>Cutout edge</span><span class="val"></span></span><input id="bgEdge" type="range" min="10" max="90" value="50"></label>
-    <div class="colours"><label>Dark<input id="bg1" type="color" value="#1d3557"></label><label>Mid<input id="bg2" type="color" value="#e63946"></label><label>Light<input id="bg3" type="color" value="#f4c95d"></label></div>
+    <div class="colours bgPal"><label>Dark<input id="bg1" type="color" value="#1d3557"></label><label>Mid<input id="bg2" type="color" value="#e63946"></label><label>Light<input id="bg3" type="color" value="#f4c95d"></label></div>
 </section>
 <section id="sLn" class="sheet" hidden>
   <header><h2>Raised lines</h2><input id="lnOn" type="checkbox" class="sw" checked aria-label="Show Raised lines"><button class="ib side" title="Move panel to other side" aria-label="Move panel to other side">⇄</button><button class="ib close" aria-label="Close">✕</button></header>
@@ -889,6 +891,7 @@ function backgroundLayer() {
     }
   }
   if (!cnt) return;
+  if ($("bgMode").value === "orig") return originalColours(w, h, d, isBg, W, H);
   // Stretch the background's own brightness range (2%–98%) so all 3 colours show.
   let lo = 0, hi = 255, acc = 0;
   for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc >= cnt * 0.02) { lo = v; break; } }
@@ -927,6 +930,65 @@ function backgroundLayer() {
   bgOctx.putImageData(img, 0, 0);
   ctx.save();
   ctx.imageSmoothingEnabled = false;      // keep the tint pixels crisp
+  ctx.drawImage(bgOut, 0, 0, W, H);
+  ctx.restore();
+}
+
+// "Original colours": the background's own colours reduced to a few flat ones.
+// The few colours are found by k-means, starting each frame from the last
+// frame's colours so they stay steady instead of flickering.
+let kCentres = null;
+function originalColours(w, h, d, isBg, W, H) {
+  const n = w * h, k = +$("bgK").value, shift = +$("bgShift").value / 100 * 255;
+  // Sample up to ~6000 background pixels.
+  const step = Math.max(1, Math.floor(n / 6000));
+  const smp = [];
+  for (let i = 0; i < n; i += step) if (isBg[i]) smp.push(i * 4);
+  if (!smp.length) return;
+  if (!kCentres || kCentres.length !== k * 3) {
+    // Start from colours spread evenly by brightness.
+    const byL = smp.slice().sort((a, b) =>
+      (d[a] * 3 + d[a + 1] * 6 + d[a + 2]) - (d[b] * 3 + d[b + 1] * 6 + d[b + 2]));
+    kCentres = new Float32Array(k * 3);
+    for (let c = 0; c < k; c++) {
+      const j = byL[Math.min(byL.length - 1, Math.floor((c + 0.5) / k * byL.length))];
+      kCentres[c * 3] = d[j]; kCentres[c * 3 + 1] = d[j + 1]; kCentres[c * 3 + 2] = d[j + 2];
+    }
+  }
+  const C = kCentres, sum = new Float64Array(k * 3), num = new Uint32Array(k);
+  const nearest = j => {
+    let best = 0, bd = 1e12;
+    for (let c = 0; c < k; c++) {
+      const dr = d[j] - C[c * 3], dg = d[j + 1] - C[c * 3 + 1], db = d[j + 2] - C[c * 3 + 2];
+      const dist = dr * dr * 2 + dg * dg * 4 + db * db * 3;
+      if (dist < bd) { bd = dist; best = c; }
+    }
+    return best;
+  };
+  for (let it = 0; it < 3; it++) {
+    sum.fill(0); num.fill(0);
+    for (const j of smp) {
+      const c = nearest(j);
+      sum[c * 3] += d[j]; sum[c * 3 + 1] += d[j + 1]; sum[c * 3 + 2] += d[j + 2]; num[c]++;
+    }
+    for (let c = 0; c < k; c++) {
+      if (num[c]) for (let q = 0; q < 3; q++) C[c * 3 + q] = sum[c * 3 + q] / num[c];
+      else { const j = smp[(Math.random() * smp.length) | 0]; for (let q = 0; q < 3; q++) C[c * 3 + q] = d[j + q]; }
+    }
+  }
+  bgOut.width = w; bgOut.height = h;
+  const img = bgOctx.createImageData(w, h), o = img.data;
+  if (!bandMap || bandMap.data.length !== n) bandMap = { data: new Int8Array(n), w, h };
+  bandMap.data.fill(-1);
+  for (let i = 0; i < n; i++) {
+    if (!isBg[i]) continue;
+    const j = i * 4, c = nearest(j);
+    bandMap.data[i] = c;
+    o[j] = C[c * 3] + shift; o[j + 1] = C[c * 3 + 1] + shift; o[j + 2] = C[c * 3 + 2] + shift; o[j + 3] = 255;
+  }
+  bgOctx.putImageData(img, 0, 0);
+  ctx.save();
+  ctx.imageSmoothingEnabled = false;
   ctx.drawImage(bgOut, 0, 0, W, H);
   ctx.restore();
 }
@@ -1144,6 +1206,13 @@ $("snap").onclick = () => {
   }, "image/png");
 };
 
+function syncBgMode() {
+  const orig = $("bgMode").value === "orig";
+  document.querySelectorAll(".bgPal").forEach(el => el.hidden = orig);
+  document.querySelectorAll(".bgOrig").forEach(el => el.hidden = !orig);
+}
+$("bgMode").addEventListener("change", syncBgMode); syncBgMode();
+
 // ---- Floating controls -------------------------------------------------------
 // Each <select class="chips"> is shown as a row of tap-able chips.
 function refreshChips() {
@@ -1225,6 +1294,7 @@ function applySettings(st) {
   updateSizeLabel();
   document.querySelectorAll(".pop").forEach(el => el.hidden = $("effect").value !== "pop");
   syncOlBtn();
+  syncBgMode();
   refreshChips();
   applyFit();
 }
