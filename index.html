@@ -152,7 +152,9 @@
     <div class="row"><span class="lbl"><span>Style</span></span><select id="effect" class="chips" aria-label="Style"><option value="pixel">Pixelate</option><option value="cmyk">Colour dots</option><option value="mono">Black dots</option><option value="pop">Pop art</option></select></div>
     <div class="row"><span class="lbl"><span>Where</span></span><select id="mode" class="chips" aria-label="Where"><option value="features">Eyes, nose, mouth</option><option value="face">Whole face</option><option value="all">Whole picture</option></select></div>
     <label class="row"><span class="lbl"><span id="sizeLabel">Pixel size</span><span id="sizeVal" class="val">14</span></span><input id="size" type="range" min="4" max="40" value="14"></label>
-    <div class="pop" hidden><h3>Pop art black ink</h3>
+    <div class="pop" hidden><h3>Pop art shadows</h3>
+    <div class="row"><span class="lbl"><span>Shadows</span></span><select id="popShadow" class="chips" aria-label="Shadows"><option value="solid">Solid black</option><option value="dots">Black dots</option><option value="both">Dots + solid</option></select></div>
+    <label class="row"><span class="lbl"><span>Black dot amount</span><span class="val"></span></span><input id="popK" type="range" min="20" max="300" value="100" data-fmt="pct1"></label>
     <label class="row"><span class="lbl"><span>Black level: face</span><span id="inkVal" class="val">70</span></span><input id="inkLevel" type="range" min="0" max="200" value="70"></label>
     <label class="row"><span class="lbl"><span>Black level: background</span><span id="inkBgVal" class="val">70</span></span><input id="inkLevelBg" type="range" min="0" max="200" value="70"></label>
     <div class="row"><span class="lbl"><span>Face level covers</span></span><select id="inkFaceArea" class="chips" aria-label="Face level covers"><option value="face">Face only</option><option value="person">Whole person</option></select></div>
@@ -525,7 +527,8 @@ function halftone(x, y, w, h, dot, colour, pop = false) {
   const maxR = dot * 0.6;             // dot area ~ ink amount; near-solid at full ink
   // In pop art the black ink layer on top does the darks, so the dots skip black.
   // Pop art on light paper leaves the darks to the black ink layer.
-  for (const ch of pop && !dark ? ["c", "m", "y"] : colour ? ["c", "m", "y", "k"] : ["k"]) {
+  const popDots = pop && $("popShadow").value !== "solid", kStart = Math.min(0.85, Math.max(0.1, 0.6 - 0.25 * (+$("popK").value / 100 - 1)));
+  for (const ch of pop && !dark && !popDots ? ["c", "m", "y"] : colour ? ["c", "m", "y", "k"] : ["k"]) {
     const a = INKS[ch].angle * Math.PI / 180, cos = Math.cos(a), sin = Math.sin(a);
     ctx.fillStyle = $(INKS[ch].picker).value;
     ctx.beginPath();
@@ -533,7 +536,10 @@ function halftone(x, y, w, h, dot, colour, pop = false) {
       for (let u = -R; u <= R; u += dot) {
         const qx = cx + u * cos - v * sin, qy = cy + u * sin + v * cos;
         if (qx < x - dot || qx > x + w + dot || qy < y - dot || qy > y + h + dot) continue;
-        const amt = ink((qx - x) / f, (qy - y) / f, ch);
+        let amt = ink((qx - x) / f, (qy - y) / f, ch);
+        // black dots only in the shadows: nothing until the picture is dark
+        // enough, then growing quickly to full black
+        if (ch === "k" && popDots) amt = Math.min(1, Math.max(0, (amt - kStart) / (1 - kStart) * 1.4));
         if (amt < 0.03) continue;
         const r = maxR * Math.sqrt(amt);  // dot area tracks ink amount
         ctx.moveTo(qx + r, qy);
@@ -624,7 +630,7 @@ function inkLayer(x, y, w, h) {
 function applyEffect(x, y, w, h, size) {
   const e = $("effect").value;
   if (e === "pixel") pixelate(x, y, w, h, size);
-  else if (e === "pop") { halftone(x, y, w, h, size, true, true); inkLayer(x, y, w, h); }
+  else if (e === "pop") { halftone(x, y, w, h, size, true, true); if ($("popShadow").value !== "dots") inkLayer(x, y, w, h); }
   else halftone(x, y, w, h, size, e === "cmyk");
 }
 
