@@ -263,6 +263,12 @@
     <label class="row"><span class="lbl"><span>Zoom</span><span class="val"></span></span><input id="zoom" type="range" min="100" max="400" value="100" data-fmt="pct1"></label>
     <label class="row"><span class="lbl"><span>Zoom left / right</span><span class="val"></span></span><input id="zoomX" type="range" min="-100" max="100" value="0"></label>
     <label class="row"><span class="lbl"><span>Zoom up / down</span><span class="val"></span></span><input id="zoomY" type="range" min="-100" max="100" value="0"></label>
+    <h3>Capture</h3>
+    <div class="row"><span class="lbl"><span>Mode</span></span><select id="capMode" class="chips" aria-label="Capture mode"><option value="live">Live video</option><option value="still">Still photo when eyes are in the box</option></select></div>
+    <label class="row"><span class="lbl"><span>Eye box size</span><span class="val"></span></span><input id="capBox" type="range" min="15" max="80" value="40" data-fmt="pct1"></label>
+    <label class="row"><span class="lbl"><span>Hold still for</span><span class="val"></span></span><input id="capHold" type="range" min="200" max="3000" step="100" value="800" data-fmt="ms"></label>
+    <label class="row"><span class="lbl"><span>Show the still for</span><span class="val"></span></span><input id="capShow" type="range" min="3" max="120" value="15" data-fmt="sec"></label>
+    <p style="font-size:13px;opacity:.75;line-height:1.4;margin:0">In still mode the screen shows the plain camera with a thin white box. When someone holds both eyes in the box, the app takes a still (kept in memory only, never saved) and shows it with all the effects, then goes back to the camera. The box sits on the golden ratio: right of centre on a landscape screen, above centre on a portrait one.</p>
     <h3>Cut-out shadow &amp; echo</h3>
     <div class="row"><span class="lbl"><span>Shift applies to</span></span><select id="mTarget" class="chips" aria-label="Shift applies to"><option value="paper">Paper colours</option><option value="backdrop">Backdrop</option><option value="both">Paper + backdrop</option><option value="all">Everything</option></select></div>
     <label class="row"><span class="lbl"><span>Cut-out offset left / right</span><span class="val"></span></span><input id="mOffX" type="range" min="-25" max="25" value="0"></label>
@@ -285,7 +291,7 @@ import { FaceLandmarker, ImageSegmenter, FilesetResolver } from
   "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
 
 const WASM = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm";
-const APP_VERSION = "2026-12-08f";   // bump on every release
+const APP_VERSION = "2026-12-08g";   // bump on every release
 
 // Version check: fetch the page fresh (skipping every cache) and compare.
 document.getElementById("verNow").textContent = APP_VERSION;
@@ -1123,7 +1129,7 @@ document.querySelectorAll("input.pal").forEach(el =>
 document.querySelectorAll("#ui input[type=range]").forEach(r => {
   const v = r.closest(".row")?.querySelector(".val");
   if (!v || v.id) return;   // size and black levels update their own
-  const show = () => v.textContent = r.dataset.fmt === "pct" ? (r.value / 10) + "%" : r.dataset.fmt === "pct1" ? r.value + "%" : r.dataset.fmt === "deg" ? r.value + "°" : r.dataset.fmt === "ms" ? (r.value / 1000).toFixed(2) + " s" : r.value;
+  const show = () => v.textContent = r.dataset.fmt === "pct" ? (r.value / 10) + "%" : r.dataset.fmt === "pct1" ? r.value + "%" : r.dataset.fmt === "deg" ? r.value + "°" : r.dataset.fmt === "ms" ? (r.value / 1000).toFixed(2) + " s" : r.dataset.fmt === "sec" ? r.value + " s" : r.value;
   r.addEventListener("input", show); show();
 });
 
@@ -1678,6 +1684,7 @@ function frame() {
 const zoomCv = document.createElement("canvas"), zoomCtx = zoomCv.getContext("2d");
 let rawSrc = video;
 function updateZoom() {
+  if (capOn() && capState === "show") { rawSrc = stillCv; return; }   // effects run on the still
   const z = +$("zoom").value / 100, W = out.width, H = out.height;
   if (z <= 1.001) { rawSrc = video; return; }
   if (zoomCv.width !== W || zoomCv.height !== H) { zoomCv.width = W; zoomCv.height = H; }
@@ -1688,6 +1695,56 @@ function updateZoom() {
   zoomCtx.imageSmoothingEnabled = true;
   zoomCtx.drawImage(video, sx, sy, sw, sh, 0, 0, W, H);
   rawSrc = zoomCv;
+}
+// Still capture: show the plain camera with a white eye box on the golden
+// ratio; when both eyes stay inside it, freeze a frame (memory only) and run
+// every effect on that still for a while, then go back to the camera.
+const stillCv = document.createElement("canvas"), stillCtx = stillCv.getContext("2d");
+let capState = "aim", capSince = 0, capAt = 0;
+const capOn = () => $("capMode").value === "still";
+$("capMode").addEventListener("change", () => { capState = "aim"; capSince = 0; });
+function eyeBox() {
+  const W = out.width, H = out.height, cw = out.clientWidth || W, ch = out.clientHeight || H;
+  const s = document.body.classList.contains("fill") ? Math.max(cw / W, ch / H) : Math.min(cw / W, ch / H);
+  const vw = Math.min(W, cw / s), vh = Math.min(H, ch / s);          // part of the picture on screen
+  const vx = (W - vw) / 2, vy = (H - vh) / 2, g = 0.618, land = vw >= vh;
+  let cx = land ? vx + vw * g : vx + vw / 2;                          // landscape: right of centre
+  const cy = land ? vy + vh / 2 : vy + vh * (1 - g);                  // portrait: above centre
+  if (out.classList.contains("mirror")) cx = W - cx;                  // as seen on screen
+  const bw = Math.min(vw, vh) * +$("capBox").value / 100, bh = bw * 0.4;
+  return { x: cx - bw / 2, y: cy - bh / 2, w: bw, h: bh };
+}
+function eyesIn(p, b) {
+  const W = out.width, H = out.height;
+  const eye = (a, c) => [(p[a].x + p[c].x) / 2 * W, (p[a].y + p[c].y) / 2 * H];
+  return [eye(33, 133), eye(362, 263)].every(([x, y]) => x > b.x && x < b.x + b.w && y > b.y && y < b.y + b.h);
+}
+function aimFrame() {
+  const W = out.width, H = out.height, now = performance.now();
+  ctx.drawImage(rawSrc, 0, 0, W, H);
+  if (now > lastTime) {
+    lastTime = now;
+    lastFaces = landmarker.detectForVideo(rawSrc, now).faceLandmarks || [];
+    facesEl.textContent = "Faces: " + lastFaces.length;
+  }
+  const b = eyeBox(), inside = lastFaces.some(p => eyesIn(p, b));
+  if (!inside) capSince = 0; else if (!capSince) capSince = now;
+  const prog = capSince ? Math.min(1, (now - capSince) / +$("capHold").value) : 0;
+  const lw = Math.max(1.5, Math.min(W, H) / 400);
+  ctx.save();
+  ctx.strokeStyle = "rgba(255,255,255,0.9)"; ctx.lineWidth = lw;
+  ctx.strokeRect(b.x, b.y, b.w, b.h);
+  if (prog > 0) {                                       // fills in while the eyes hold still
+    ctx.fillStyle = `rgba(255,255,255,${0.18 * prog})`; ctx.fillRect(b.x, b.y, b.w, b.h);
+    ctx.lineWidth = lw * 2.5; ctx.strokeStyle = "#fff";
+    ctx.beginPath(); ctx.moveTo(b.x, b.y + b.h); ctx.lineTo(b.x + b.w * prog, b.y + b.h); ctx.stroke();
+  }
+  ctx.restore();
+  if (prog >= 1) {                                      // take the still
+    if (stillCv.width !== W || stillCv.height !== H) { stillCv.width = W; stillCv.height = H; }
+    stillCtx.drawImage(rawSrc, 0, 0, W, H);
+    capState = "show"; capAt = now; capSince = 0;
+  }
 }
 const srcCv = document.createElement("canvas"), srcCtx = srcCv.getContext("2d");
 let camSrc = video;
@@ -1723,7 +1780,10 @@ function drawFrame() {
     if (out.width !== video.videoWidth) {
       out.width = video.videoWidth; out.height = video.videoHeight;
     }
+    if (capOn() && capState === "show" &&
+        (performance.now() - capAt > +$("capShow").value * 1000 || stillCv.width !== out.width)) capState = "aim";
     updateZoom();
+    if (capOn() && capState !== "show") { aimFrame(); return; }
     updateSource();
     ctx.drawImage(camSrc, 0, 0, out.width, out.height);
     const now = performance.now();
@@ -1759,6 +1819,8 @@ function drawFrame() {
       if ($("wsOn").checked) washLayer();
       if (ol && olTop) drawOutlines();       // on top of everything
       trail();
+      const fl = capOn() ? 1 - (now - capAt) / 300 : 0;   // quick flash when a still is taken
+      if (fl > 0) { ctx.save(); ctx.globalAlpha = fl * 0.8; ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, out.width, out.height); ctx.restore(); }
     }
   }
 }
