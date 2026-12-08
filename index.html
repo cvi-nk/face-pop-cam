@@ -143,7 +143,7 @@
   <div class="sep"></div>
   <button id="rLooks" class="rb" data-sheet="sLooks"><svg viewBox="0 0 24 24"><path d="M6 3h12v18l-6-4-6 4z"/></svg>Looks</button>
   <button id="rDisp" class="rb" data-sheet="sDisp"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>Display</button>
-  <button id="snap" class="rb" disabled><svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="4"/><path d="M4 8h3l2-3h6l2 3h3v11H4z"/></svg>Photo</button>
+  <button id="snap" class="rb" disabled><svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="4"/><path d="M4 8h3l2-3h6l2 3h3v11H4z"/></svg>Snapshot</button>
   <button id="gallery" class="rb"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>Art mode</button>
 </nav>
 <section id="sEffect" class="sheet" hidden>
@@ -165,12 +165,13 @@
     <label class="row"><span class="lbl"><span>Saturation</span><span class="val"></span></span><input id="hsvS" type="range" min="0" max="300" value="100" data-fmt="pct1"></label>
     <label class="row"><span class="lbl"><span>Brightness (value)</span><span class="val"></span></span><input id="hsvV" type="range" min="30" max="200" value="100" data-fmt="pct1"></label>
     <label class="row"><span class="lbl"><span>Contrast</span><span class="val"></span></span><input id="hsvC" type="range" min="30" max="250" value="100" data-fmt="pct1"></label>
-    <label class="row"><span class="lbl"><span>Background blur</span><span class="val"></span></span><input id="hsvBlur" type="range" min="0" max="40" value="0"></label>
     <div class="btns"><button id="hsvReset" type="button">Reset these</button></div>
 </section>
 <section id="sBg" class="sheet" hidden>
   <header><h2>Backdrop</h2><input id="bgOn" type="checkbox" class="sw" checked aria-label="Show Backdrop"><button class="ib side" title="Move panel to other side" aria-label="Move panel to other side">⇄</button><button class="ib close" aria-label="Close">✕</button></header>
     <div class="row"><span class="lbl"><span>Colours</span></span><select id="bgMode" class="chips" aria-label="Colours"><option value="pal">3 colours + tints</option><option value="orig">Original colours</option></select></div>
+    <label class="row"><span class="lbl"><span>Background blur</span><span class="val"></span></span><input id="bgSoft" type="range" min="0" max="40" value="0"></label>
+    <p style="font-size:12px;opacity:.7;line-height:1.35;margin:-4px 0 4px">Blur works even with the Backdrop switched off: the camera background is softened before the dots and other layers are made.</p>
     <label class="row bgOrig"><span class="lbl"><span>Number of colours</span><span class="val"></span></span><input id="bgK" type="range" min="2" max="24" value="6"></label>
     <label class="row"><span class="lbl"><span>Simplify</span><span class="val"></span></span><input id="bgBlur" type="range" min="0" max="24" value="10"></label>
     <label class="row"><span class="lbl"><span>Pixel size</span><span class="val"></span></span><input id="bgPix" type="range" min="1" max="16" value="3"></label>
@@ -1454,12 +1455,13 @@ const fgCv = document.createElement("canvas"), fgCtx = fgCv.getContext("2d");
 function updateSource() {
   const h = +$("hsvH").value, sat = +$("hsvS").value, v = +$("hsvV").value, c = +$("hsvC").value;
   const on = $("hsvOn").checked, W = out.width, H = out.height;
-  const blur = on && personMask ? +$("hsvBlur").value * W / 1280 : 0;
-  if (!on || (!h && sat === 100 && v === 100 && c === 100 && !blur)) { camSrc = video; return; }
+  const blur = personMask ? +$("bgSoft").value * W / 1280 : 0;
+  const colOn = on && (h || sat !== 100 || v !== 100 || c !== 100);
+  if (!colOn && !blur) { camSrc = video; return; }
   if (srcCv.width !== W || srcCv.height !== H) { srcCv.width = W; srcCv.height = H; }
-  const col = `hue-rotate(${h}deg) saturate(${sat}%) brightness(${v}%) contrast(${c}%)`;
+  const col = colOn ? `hue-rotate(${h}deg) saturate(${sat}%) brightness(${v}%) contrast(${c}%)` : "none";
   // Background blur: draw the whole picture blurred, then the sharp person on top.
-  srcCtx.filter = blur ? `${col} blur(${blur.toFixed(1)}px)` : col;
+  srcCtx.filter = blur ? `${colOn ? col + " " : ""}blur(${blur.toFixed(1)}px)` : col;
   srcCtx.drawImage(video, 0, 0, W, H);
   srcCtx.filter = "none";
   if (blur) {
@@ -1499,7 +1501,7 @@ function drawFrame() {
       }
       const ol = $("olOn").checked, olTop = $("olTop").checked, ln = $("lnOn").checked;
       const hr = $("hrOn").checked;
-      const needMask = $("bgOn").checked || ($("hsvOn").checked && +$("hsvBlur").value > 0) ||
+      const needMask = $("bgOn").checked || +$("bgSoft").value > 0 ||
                        (hr && $("hrArea").value !== "all") || (ol && $("olArea").value !== "all") ||
                        ($("effect").value === "pop" && $("inkFaceArea").value === "person") ||
                        (ln && $("lnSrc").value !== "edges");
@@ -1609,12 +1611,12 @@ $("snap").onclick = () => {
 };
 
 $("hsvReset").onclick = () => {
-  for (const [id, v] of [["hsvH", 0], ["hsvS", 100], ["hsvV", 100], ["hsvC", 100], ["hsvBlur", 0]]) {
+  for (const [id, v] of [["hsvH", 0], ["hsvS", 100], ["hsvV", 100], ["hsvC", 100]]) {
     $(id).value = v; $(id).dispatchEvent(new Event("input", { bubbles: true }));
   }
 };
 // Moving a colour-adjust slider switches the layer on.
-for (const id of ["hsvH", "hsvS", "hsvV", "hsvC", "hsvBlur"]) $(id).addEventListener("input", e => {
+for (const id of ["hsvH", "hsvS", "hsvV", "hsvC"]) $(id).addEventListener("input", e => {
   if (e.isTrusted && !$("hsvOn").checked) { $("hsvOn").checked = true; $("hsvOn").dispatchEvent(new Event("change", { bubbles: true })); }
 });
 function syncBgMode() {
