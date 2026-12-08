@@ -1,0 +1,1278 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Face Pixelator</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#111111">
+<link rel="icon" href="icon-192.png">
+<style>
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; height: 100%; background: #111; color: #eee;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  body { display: flex; flex-direction: column; }
+  #stage { flex: 1; position: relative; display: flex; align-items: center;
+    justify-content: center; overflow: hidden; }
+  canvas { max-width: 100%; max-height: 100%; }
+  canvas.mirror { transform: scaleX(-1); }
+  /* Gallery mode: picture fills the whole screen, controls hidden */
+  body.gallery #bar, body.gallery #faces { display: none; }
+  body.gallery { cursor: none; }
+  body.gallery.fill canvas { width: 100vw; height: 100vh; max-width: none; max-height: none;
+    object-fit: cover; }
+  body.gallery.fit canvas { width: 100vw; height: 100vh; max-width: none; max-height: none;
+    object-fit: contain; }
+  #galleryHint { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
+    display: flex; gap: 12px; padding: 10px; border-radius: 14px; background: rgba(0,0,0,.6);
+    transition: opacity .3s; z-index: 10; }
+  #galleryHint.hide { opacity: 0; pointer-events: none; }
+  video { display: none; }
+  #status { position: absolute; inset: 0; display: flex; align-items: center;
+    justify-content: center; text-align: center; padding: 24px; font-size: 18px;
+    line-height: 1.5; }
+  #status.hidden { display: none; }
+  #faces { position: absolute; top: 12px; left: 12px; background: rgba(0,0,0,.55);
+    padding: 6px 12px; border-radius: 999px; font-size: 14px; }
+  #bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+    justify-content: center; padding: 12px; background: #1c1c1c;
+    padding-bottom: max(12px, env(safe-area-inset-bottom)); }
+  button, select { font: inherit; font-size: 16px; padding: 10px 16px; border-radius: 10px;
+    border: 1px solid #444; background: #2a2a2a; color: #eee; }
+  button:active { background: #3a3a3a; }
+  button[aria-pressed="false"] { opacity: .6; }
+  label { display: flex; align-items: center; gap: 8px; font-size: 15px; }
+  input[type=range] { width: 140px; }
+  details.panel { flex-basis: 100%; text-align: center; }
+  details.panel summary { display: inline-block; cursor: pointer; font-size: 16px;
+    padding: 10px 16px; border-radius: 10px; border: 1px solid #444; background: #2a2a2a; }
+  details.panel .grid { display: flex; flex-wrap: wrap; gap: 10px 20px; justify-content: center;
+    padding-top: 10px; }
+  .val { min-width: 2.5em; text-align: left; opacity: .8; }
+  input[type=color] { width: 44px; height: 32px; border: none; background: none; padding: 0; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="out"></canvas>
+  <div id="faces" hidden>Faces: 0</div>
+  <div id="galleryHint" class="hide">
+    <button id="ghShow">Show controls</button>
+    <button id="ghFull">Full screen</button>
+  </div>
+  <div id="status">Tap <b>&nbsp;Start camera&nbsp;</b> below.</div>
+</div>
+<video id="cam" playsinline muted></video>
+<div id="bar">
+  <button id="start">Start camera</button>
+  <button id="flip" disabled>Switch camera</button>
+  <select id="effect" aria-label="Effect">
+    <option value="pixel">Pixelate</option>
+    <option value="cmyk">Halftone (colour)</option>
+    <option value="mono">Halftone (black)</option>
+    <option value="pop">Pop art (black ink + dots)</option>
+  </select>
+  <select id="mode" aria-label="Where to apply it">
+    <option value="features">Eyes, brows, nose, mouth</option>
+    <option value="face">Whole face</option>
+    <option value="all">Whole picture</option>
+  </select>
+  <label><span id="sizeLabel">Pixel size</span>
+    <input id="size" type="range" min="4" max="40" value="14">
+    <span id="sizeVal">14</span></label>
+  <label class="pop" hidden>Black level: face
+    <input id="inkLevel" type="range" min="0" max="200" value="70">
+    <span id="inkVal">70</span></label>
+  <label class="pop" hidden>Black level: background
+    <input id="inkLevelBg" type="range" min="0" max="200" value="70">
+    <span id="inkBgVal">70</span></label>
+  <label class="pop" hidden>Face level covers
+    <select id="inkFaceArea">
+      <option value="face">Face only</option>
+      <option value="person">Whole person</option>
+    </select></label>
+  <button id="olBtn" aria-pressed="true">Outlines on</button>
+  <button id="toggle" aria-pressed="true">Mask on</button>
+  <button id="snap" disabled>Save photo</button>
+  <button id="gallery">Gallery mode (full screen)</button>
+  <details id="dispPanel" class="panel">
+    <summary>Display &amp; wall mode</summary>
+    <div class="grid">
+      <label>Picture in gallery mode
+        <select id="dispFit">
+          <option value="fill">Fill screen (crops edges)</option>
+          <option value="fit">Fit whole picture</option>
+        </select></label>
+      <label><input id="dispAuto" type="checkbox" checked> Start camera automatically</label>
+      <label><input id="dispGal" type="checkbox"> Open in gallery mode</label>
+      <label><input id="dispWake" type="checkbox" checked> Keep screen on</label>
+    </div>
+  </details>
+  <details id="bgPanel" class="panel">
+    <summary>Background layer settings</summary>
+    <div class="grid">
+      <label><input id="bgOn" type="checkbox" checked> Show background layer</label>
+      <label>Simplify <input id="bgBlur" type="range" min="0" max="24" value="10"></label>
+      <label>Pixel size <input id="bgPix" type="range" min="1" max="16" value="3"></label>
+      <label>Tint lightness <input id="bgTint" type="range" min="10" max="90" value="50"></label>
+      <label>Tint amount <input id="bgAmt" type="range" min="0" max="100" value="50"></label>
+      <label>Brightness <input id="bgShift" type="range" min="-50" max="50" value="0"></label>
+      <label>Cutout edge <input id="bgEdge" type="range" min="10" max="90" value="50"></label>
+      <label>Dark colour <input id="bg1" type="color" value="#1d3557"></label>
+      <label>Mid colour <input id="bg2" type="color" value="#e63946"></label>
+      <label>Light colour <input id="bg3" type="color" value="#f4c95d"></label>
+    </div>
+  </details>
+  <details id="olPanel" class="panel">
+    <summary>Outline settings</summary>
+    <div class="grid">
+      <label><input id="olOn" type="checkbox" checked> Show outlines</label>
+      <label>Where
+        <select id="olArea">
+          <option value="all">Whole picture</option>
+          <option value="person">Person only</option>
+          <option value="bg">Background only</option>
+        </select></label>
+      <label>Colour <input id="olCol" type="color" value="#111111"></label>
+      <label>Thickness <input id="olW" type="range" min="1" max="12" value="3"></label>
+      <label>Detail <input id="olDet" type="range" min="1" max="100" value="50"></label>
+      <label>Smoothing <input id="olBlur" type="range" min="0" max="8" value="0"></label>
+      <label>Ignore short bits <input id="olMin" type="range" min="0" max="200" value="20"></label>
+      <label>Opacity <input id="olOp" type="range" min="10" max="100" value="100" data-fmt="pct1"></label>
+      <label><input id="olTop" type="checkbox" checked> Above wash</label>
+    </div>
+  </details>
+  <details id="washPanel" class="panel">
+    <summary>Wash layer settings</summary>
+    <div class="grid">
+      <label><input id="wsOn" type="checkbox" checked> Show wash</label>
+      <label>Colour <input id="wsCol" type="color" value="#ff8a3d"></label>
+      <label>Strength <input id="wsAmt" type="range" min="0" max="100" value="20" data-fmt="pct1"></label>
+      <label>Blend
+        <select id="wsMode">
+          <option value="source-over">Normal</option>
+          <option value="multiply">Multiply (darkens)</option>
+          <option value="screen">Screen (lightens)</option>
+          <option value="overlay">Overlay (contrast)</option>
+          <option value="color">Colour (tints hues)</option>
+        </select></label>
+    </div>
+  </details>
+  <details id="linePanel" class="panel">
+    <summary>Raised lines settings</summary>
+    <div class="grid">
+      <label><input id="lnOn" type="checkbox" checked> Show raised lines</label>
+      <label>Follow
+        <select id="lnSrc">
+          <option value="blocks">Colour block edges</option>
+          <option value="silhouette">Person silhouette</option>
+          <option value="edges">Strong edges</option>
+        </select></label>
+      <label><input id="lnAvoid" type="checkbox" checked> Avoid outlines</label>
+      <label>Gap from outlines <input id="lnGap" type="range" min="0" max="40" value="8"></label>
+      <label>Overlap allowed <input id="lnOvl" type="range" min="0" max="100" value="50" data-fmt="pct1"></label>
+      <label>Simplify <input id="lnBlur" type="range" min="0" max="16" value="6"></label>
+      <label>Amount <input id="lnAmt" type="range" min="1" max="50" value="10" data-fmt="pct"></label>
+      <label>Ignore short bits <input id="lnMin" type="range" min="0" max="400" value="120"></label>
+      <label>Straighten <input id="lnStr" type="range" min="0" max="12" value="4"></label>
+      <label>Thickness <input id="lnW" type="range" min="0.4" max="6" step="0.1" value="2"></label>
+      <label>Bevel <input id="lnBev" type="range" min="1" max="12" value="4"></label>
+      <label>Height <input id="lnH" type="range" min="0" max="100" value="75"></label>
+      <label>Shadow distance <input id="lnSd" type="range" min="0" max="40" value="10"></label>
+      <label>Shadow softness <input id="lnSb" type="range" min="0" max="30" value="2"></label>
+      <label>Shadow darkness <input id="lnSa" type="range" min="0" max="100" value="65"></label>
+    </div>
+  </details>
+  <details id="looksPanel" class="panel">
+    <summary>Saved looks</summary>
+    <div class="grid">
+      <label>Look <select id="looks"><option value="">(choose a saved look)</option></select></label>
+      <button id="lookSave">Save current as…</button>
+      <button id="lookDel">Delete look</button>
+      <button id="lookReset">Reset to defaults</button>
+    </div>
+  </details>
+  <details id="colourPanel" class="panel">
+    <summary>Colours</summary>
+    <div class="grid">
+      <label>Palette
+        <select id="palette">
+          <option value="classic">Classic print</option>
+          <option value="comic">Comic pop</option>
+          <option value="neon">Neon</option>
+          <option value="news">Newspaper</option>
+          <option value="blueprint">Blueprint</option>
+          <option value="custom">Custom</option>
+        </select></label>
+      <label title="Dot ink 1">Ink 1 <input id="colC" type="color" class="pal" value="#00a0e1"></label>
+      <label title="Dot ink 2">Ink 2 <input id="colM" type="color" class="pal" value="#e6007d"></label>
+      <label title="Dot ink 3">Ink 3 <input id="colY" type="color" class="pal" value="#ffe100"></label>
+      <label title="Dot ink 4 (darks, or lights on dark paper)">Ink 4 <input id="colK" type="color" class="pal" value="#1e1c1e"></label>
+      <label>Paper <input id="colPaper" type="color" class="pal" value="#f4efe2"></label>
+      <label>Black ink layer <input id="colInk" type="color" class="pal" value="#121014"></label>
+      <label>Raised lines <input id="lnCol" type="color" class="pal" value="#ffffff"></label>
+    </div>
+  </details>
+</div>
+
+<script type="module">
+import { FaceLandmarker, ImageSegmenter, FilesetResolver } from
+  "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
+
+const WASM = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm";
+const SEG_MODEL = "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite";
+const MODEL = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task";
+
+const $ = id => document.getElementById(id);
+const video = $("cam"), out = $("out"), ctx = out.getContext("2d");
+const statusEl = $("status"), facesEl = $("faces");
+const tmp = document.createElement("canvas"), tctx = tmp.getContext("2d");
+
+// Landmark index sets for each feature (from the library's connection lists).
+const idx = conns => [...new Set(conns.flatMap(c => [c.start, c.end]))];
+const NOSE = [1, 2, 4, 5, 6, 19, 45, 48, 64, 94, 97, 98, 115, 168, 195, 197, 220,
+              275, 278, 294, 326, 327, 344, 440];
+const FEATURES = [
+  idx(FaceLandmarker.FACE_LANDMARKS_LEFT_EYE),
+  idx(FaceLandmarker.FACE_LANDMARKS_RIGHT_EYE),
+  idx(FaceLandmarker.FACE_LANDMARKS_LEFT_EYEBROW),
+  idx(FaceLandmarker.FACE_LANDMARKS_RIGHT_EYEBROW),
+  NOSE,
+  idx(FaceLandmarker.FACE_LANDMARKS_LIPS),
+];
+const FACE = [idx(FaceLandmarker.FACE_LANDMARKS_FACE_OVAL)];
+
+let segmenter = null, personMask = null;   // latest person mask {data, w, h}
+let landmarker = null, stream = null, facing = localStorage.getItem("fpc-facing") || "user", maskOn = true, running = false;
+let lastTime = -1;
+
+function setStatus(msg) {
+  statusEl.innerHTML = msg || "";
+  statusEl.classList.toggle("hidden", !msg);
+}
+
+async function loadModel() {
+  setStatus("Loading face model…");
+  const files = await FilesetResolver.forVisionTasks(WASM);
+  const opts = delegate => ({
+    baseOptions: { modelAssetPath: MODEL, delegate },
+    runningMode: "VIDEO",
+    numFaces: 4,
+  });
+  try {
+    landmarker = await FaceLandmarker.createFromOptions(files, opts("GPU"));
+  } catch (e) {
+    console.warn("GPU unavailable, using CPU", e);
+    landmarker = await FaceLandmarker.createFromOptions(files, opts("CPU"));
+  }
+  // Person/background cutout model (small; runs on the CPU).
+  try {
+    segmenter = await ImageSegmenter.createFromOptions(files, {
+      baseOptions: { modelAssetPath: SEG_MODEL, delegate: "CPU" },
+      runningMode: "VIDEO", outputConfidenceMasks: true, outputCategoryMask: false,
+    });
+  } catch (e) { console.warn("Background cutout unavailable", e); }
+}
+
+let restartTimer = null;
+function scheduleRestart() {
+  if (restartTimer) return;
+  setStatus("Camera lost, reconnecting…");
+  restartTimer = setTimeout(async () => {
+    restartTimer = null;
+    try { await startCamera(); } catch (e) { console.warn(e); scheduleRestart(); }
+  }, 3000);
+}
+
+async function startCamera() {
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  setStatus("Starting camera…");
+  stream = await navigator.mediaDevices.getUserMedia({
+    audio: false,
+    video: { facingMode: facing, width: { ideal: 1280 }, height: { ideal: 720 } },
+  });
+  video.srcObject = stream;
+  // If the camera drops out (e.g. another app grabbed it), try again shortly.
+  stream.getVideoTracks()[0].addEventListener("ended", scheduleRestart);
+  await video.play();
+  out.width = video.videoWidth;
+  out.height = video.videoHeight;
+  out.classList.toggle("mirror", facing === "user");
+  setStatus("");
+  facesEl.hidden = false;
+}
+
+// Pixelate one rectangular region of the output canvas.
+function pixelate(x, y, w, h, block) {
+  x = Math.max(0, Math.floor(x)); y = Math.max(0, Math.floor(y));
+  w = Math.min(out.width - x, Math.ceil(w)); h = Math.min(out.height - y, Math.ceil(h));
+  if (w <= 0 || h <= 0) return;
+  const sw = Math.max(1, Math.round(w / block)), sh = Math.max(1, Math.round(h / block));
+  tmp.width = sw; tmp.height = sh;
+  tctx.imageSmoothingEnabled = true;
+  tctx.drawImage(video, x, y, w, h, 0, 0, sw, sh);
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(tmp, 0, 0, sw, sh, x, y, w, h);
+}
+
+// Printed halftone: round ink dots on rotated screens, sized by how much ink
+// each spot needs. Colour uses CMYK at classic print angles; black uses one screen.
+// Colours come from the Colours panel. On light paper dots are ink (multiplied:
+// they darken). On dark paper dots are light (screened: they brighten), and
+// inks 1-3 follow red/green/blue with ink 4 carrying the whites.
+const INKS = {
+  c: { picker: "colC", angle: 15 },
+  m: { picker: "colM", angle: 75 },
+  y: { picker: "colY", angle: 0 },
+  k: { picker: "colK", angle: 45 },
+};
+const hexRGB = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+const darkPaper = () => {
+  const [r, g, b] = hexRGB($("colPaper").value);
+  return 0.299 * r + 0.587 * g + 0.114 * b < 110;
+};
+const PALETTES = {
+  classic:   { colC: "#00a0e1", colM: "#e6007d", colY: "#ffe100", colK: "#1e1c1e",
+               colPaper: "#f4efe2", colInk: "#121014", lnCol: "#ffffff" },
+  comic:     { colC: "#1f5fbf", colM: "#e2231a", colY: "#ffd400", colK: "#151515",
+               colPaper: "#fbf3dc", colInk: "#111111", lnCol: "#ffffff" },
+  neon:      { colC: "#ff2bd6", colM: "#39ff14", colY: "#00b3ff", colK: "#ffffff",
+               colPaper: "#0b0614", colInk: "#1a0033", lnCol: "#ff2bd6" },
+  news:      { colC: "#5f8a8f", colM: "#b5536a", colY: "#d9b84a", colK: "#3b2a1e",
+               colPaper: "#e9dcb5", colInk: "#2b1d14", lnCol: "#f3e7c9" },
+  blueprint: { colC: "#7fd3ff", colM: "#b8f0ff", colY: "#4fa8ff", colK: "#ffffff",
+               colPaper: "#0d2c5e", colInk: "#06183a", lnCol: "#e8f4ff" },
+};
+function halftone(x, y, w, h, dot, colour, pop = false) {
+  x = Math.max(0, Math.floor(x)); y = Math.max(0, Math.floor(y));
+  w = Math.min(out.width - x, Math.ceil(w)); h = Math.min(out.height - y, Math.ceil(h));
+  if (w <= 0 || h <= 0) return;
+  // Sample a reduced copy of the clean frame: a few samples per dot is plenty.
+  const f = Math.max(1, dot / 3);
+  const sw = Math.max(1, Math.ceil(w / f)), sh = Math.max(1, Math.ceil(h / f));
+  tmp.width = sw; tmp.height = sh;
+  tctx.imageSmoothingEnabled = true;
+  if (pop) tctx.filter = "saturate(1.8) contrast(1.15)";  // punchier pop colours
+  tctx.drawImage(video, x, y, w, h, 0, 0, sw, sh);
+  tctx.filter = "none";
+  const px = tctx.getImageData(0, 0, sw, sh).data;
+  const dark = darkPaper();
+  const ink = (sx, sy, ch) => {
+    const i = (Math.min(sh - 1, Math.max(0, sy | 0)) * sw + Math.min(sw - 1, Math.max(0, sx | 0))) * 4;
+    const r = px[i] / 255, g = px[i + 1] / 255, b = px[i + 2] / 255;
+    if (dark) {                       // dots are light on dark paper
+      if (!colour) return 0.299 * r + 0.587 * g + 0.114 * b;
+      const wt = Math.min(r, g, b);
+      if (ch === "k") return wt;
+      return (ch === "c" ? r : ch === "m" ? g : b) - wt;
+    }
+    if (!colour) return 1 - (0.299 * r + 0.587 * g + 0.114 * b);
+    const k = 1 - Math.max(r, g, b);
+    if (ch === "k") return k;
+    if (k >= 1) return 0;
+    const v = ch === "c" ? r : ch === "m" ? g : b;
+    return (1 - v - k) / (1 - k);
+  };
+
+  ctx.save();
+  ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
+  ctx.fillStyle = $("colPaper").value; ctx.fillRect(x, y, w, h);
+  ctx.globalCompositeOperation = dark ? "screen" : "multiply";
+  const cx = x + w / 2, cy = y + h / 2, R = Math.hypot(w, h) / 2 + dot;
+  const maxR = dot * 0.6;             // dot area ~ ink amount; near-solid at full ink
+  // In pop art the black ink layer on top does the darks, so the dots skip black.
+  // Pop art on light paper leaves the darks to the black ink layer.
+  for (const ch of pop && !dark ? ["c", "m", "y"] : colour ? ["c", "m", "y", "k"] : ["k"]) {
+    const a = INKS[ch].angle * Math.PI / 180, cos = Math.cos(a), sin = Math.sin(a);
+    ctx.fillStyle = $(INKS[ch].picker).value;
+    ctx.beginPath();
+    for (let v = -R; v <= R; v += dot) {
+      for (let u = -R; u <= R; u += dot) {
+        const qx = cx + u * cos - v * sin, qy = cy + u * sin + v * cos;
+        if (qx < x - dot || qx > x + w + dot || qy < y - dot || qy > y + h + dot) continue;
+        const amt = ink((qx - x) / f, (qy - y) / f, ch);
+        if (amt < 0.03) continue;
+        const r = maxR * Math.sqrt(amt);  // dot area tracks ink amount
+        ctx.moveTo(qx + r, qy);
+        ctx.arc(qx, qy, r, 0, Math.PI * 2);
+      }
+    }
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+// Black ink layer: solid black where the picture is dark (and along edges if
+// outlines are on), fully transparent everywhere else, drawn over the dots.
+const inkCv = document.createElement("canvas");
+const ictx = inkCv.getContext("2d", { willReadFrequently: true });
+// Face outline as an ordered loop of landmark indices (for the face-only area).
+let lastFaces = [];
+const FACE_LOOP = (() => {
+  const nxt = new Map();
+  for (const c of FaceLandmarker.FACE_LANDMARKS_FACE_OVAL) nxt.set(c.start, c.end);
+  const start = FaceLandmarker.FACE_LANDMARKS_FACE_OVAL[0].start, loop = [start];
+  for (let k = nxt.get(start); k !== undefined && k !== start && loop.length < 100; k = nxt.get(k)) loop.push(k);
+  return loop;
+})();
+const areaCv = document.createElement("canvas");
+const actx = areaCv.getContext("2d", { willReadFrequently: true });
+
+function inkLayer(x, y, w, h) {
+  x = Math.max(0, Math.floor(x)); y = Math.max(0, Math.floor(y));
+  w = Math.min(out.width - x, Math.ceil(w)); h = Math.min(out.height - y, Math.ceil(h));
+  if (w <= 0 || h <= 0) return;
+  // Raw camera frame (no effects), lightly blurred to smooth out camera noise.
+  const sc = Math.min(1, 720 / Math.max(w, h));   // work at up to 720px for speed
+  const iw = Math.max(1, Math.round(w * sc)), ih = Math.max(1, Math.round(h * sc));
+  inkCv.width = iw; inkCv.height = ih;
+  ictx.filter = "blur(1px)";
+  ictx.drawImage(video, x, y, w, h, 0, 0, iw, ih);
+  ictx.filter = "none";
+  const img = ictx.getImageData(0, 0, iw, ih), d = img.data;
+  const n = iw * ih, L = new Float32Array(n);
+  for (let i = 0, j = 0; i < n; i++, j += 4)
+    L[i] = 0.299 * d[j] + 0.587 * d[j + 1] + 0.114 * d[j + 2];
+  // Which pixels count as "face" (they use the face level; the rest use the
+  // background level)? Either the face outline from the face tracker, or the
+  // whole person from the cutout model.
+  const thrFace = +$("inkLevel").value, thrBg = +$("inkLevelBg").value;
+  let faceA = null;
+  if (thrFace !== thrBg) {
+    areaCv.width = iw; areaCv.height = ih;
+    actx.clearRect(0, 0, iw, ih);
+    actx.fillStyle = "#fff";
+    if ($("inkFaceArea").value === "person" && personMask) {
+      const pm = personMask, im2 = actx.createImageData(iw, ih), a2 = im2.data;
+      for (let yy = 0; yy < ih; yy++) {
+        const my = Math.min(pm.h - 1, (((y + yy / sc) / out.height) * pm.h) | 0);
+        for (let xx = 0; xx < iw; xx++) {
+          const mx = Math.min(pm.w - 1, (((x + xx / sc) / out.width) * pm.w) | 0);
+          if (pm.data[my * pm.w + mx] >= 0.5) a2[(yy * iw + xx) * 4 + 3] = 255;
+        }
+      }
+      actx.putImageData(im2, 0, 0);
+    } else {
+      for (const pts of lastFaces) {
+        actx.beginPath();
+        FACE_LOOP.forEach((k, q) => {
+          const px = (pts[k].x * out.width - x) * sc, py = (pts[k].y * out.height - y) * sc;
+          q ? actx.lineTo(px, py) : actx.moveTo(px, py);
+        });
+        actx.closePath(); actx.fill();
+      }
+    }
+    faceA = actx.getImageData(0, 0, iw, ih).data;
+  }
+  const [ir, ig, ib] = hexRGB($("colInk").value);
+  for (let yy = 0, i = 0; yy < ih; yy++) {
+    for (let xx = 0; xx < iw; xx++, i++) {
+      const thr = faceA ? (faceA[i * 4 + 3] > 127 ? thrFace : thrBg) : thrFace;
+      const on = L[i] < thr;
+      const j = i * 4;
+      d[j] = ir; d[j + 1] = ig; d[j + 2] = ib; d[j + 3] = on ? 255 : 0;
+    }
+  }
+  ictx.putImageData(img, 0, 0);
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(inkCv, 0, 0, iw, ih, x, y, w, h);
+}
+
+function applyEffect(x, y, w, h, size) {
+  const e = $("effect").value;
+  if (e === "pixel") pixelate(x, y, w, h, size);
+  else if (e === "pop") { halftone(x, y, w, h, size, true, true); inkLayer(x, y, w, h); }
+  else halftone(x, y, w, h, size, e === "cmyk");
+}
+
+function maskFace(points, groups, block, padX, padY) {
+  const W = out.width, H = out.height;
+  for (const g of groups) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const i of g) {
+      const p = points[i];
+      if (!p) continue;
+      x0 = Math.min(x0, p.x * W); x1 = Math.max(x1, p.x * W);
+      y0 = Math.min(y0, p.y * H); y1 = Math.max(y1, p.y * H);
+    }
+    if (!isFinite(x0)) continue;
+    // Pad each box a little so the feature edges are covered too.
+    const px = (x1 - x0) * padX + block / 2, py = (y1 - y0) * padY + block / 2;
+    applyEffect(x0 - px, y0 - py, x1 - x0 + 2 * px, y1 - y0 + 2 * py, block);
+  }
+}
+
+// ---- Raised lines layer ----------------------------------------------------
+// 1. shrink + blur the frame (Simplify)   2. find edges, thin them to 1px
+// 3. keep only the strongest few % (Amount) and drop short scraps
+// 4. thicken, round them into tubes, light them from the top-left
+// 5. draw on top with a drop shadow
+const lnCv = document.createElement("canvas");
+const lnCtx = lnCv.getContext("2d", { willReadFrequently: true });
+const lnOut = document.createElement("canvas"), lnOctx = lnOut.getContext("2d");
+let lb = {};
+
+function boxBlur(src, dst, tmpBuf, w, h, r) {
+  // horizontal then vertical running-sum box blur, edges clamped
+  const inv = 1 / (2 * r + 1);
+  for (let y = 0; y < h; y++) {
+    const o = y * w; let acc = 0;
+    for (let k = -r; k <= r; k++) acc += src[o + Math.min(w - 1, Math.max(0, k))];
+    for (let x = 0; x < w; x++) {
+      tmpBuf[o + x] = acc * inv;
+      acc += src[o + Math.min(w - 1, x + r + 1)] - src[o + Math.max(0, x - r)];
+    }
+  }
+  for (let x = 0; x < w; x++) {
+    let acc = 0;
+    for (let k = -r; k <= r; k++) acc += tmpBuf[Math.min(h - 1, Math.max(0, k)) * w + x];
+    for (let y = 0; y < h; y++) {
+      dst[y * w + x] = acc * inv;
+      acc += tmpBuf[Math.min(h - 1, y + r + 1) * w + x] - tmpBuf[Math.max(0, y - r) * w + x];
+    }
+  }
+}
+
+function raisedLines() {
+  const W = out.width, H = out.height, sc = Math.min(1, 480 / Math.max(W, H));
+  const w = Math.round(W * sc), h = Math.round(H * sc), n = w * h;
+  const blur = +$("lnBlur").value;
+  lnCv.width = w; lnCv.height = h;
+  lnCtx.filter = blur ? `blur(${blur}px)` : "none";
+  lnCtx.drawImage(video, 0, 0, w, h);
+  lnCtx.filter = "none";
+  const d = lnCtx.getImageData(0, 0, w, h).data;
+  if (lb.n !== n) lb = { n, L: new Float32Array(n), GX: new Float32Array(n),
+    GY: new Float32Array(n), M: new Float32Array(n), S: new Uint8Array(n),
+    F1: new Float32Array(n), F2: new Float32Array(n), F3: new Float32Array(n),
+    Q: new Int32Array(n), Lab: new Int8Array(n), A: new Uint8Array(n) };
+  const { L, GX, GY, M, S, F1, F2, F3, Q, Lab, A } = lb;
+  for (let i = 0, j = 0; i < n; i++, j += 4)
+    L[i] = 0.299 * d[j] + 0.587 * d[j + 1] + 0.114 * d[j + 2];
+
+  // What the lines follow: borders between the background's colour blocks,
+  // the person's outline, or (the old way) the strongest light/dark edges.
+  let src = $("lnSrc").value;
+  if (src === "blocks" && !bandMap) src = "silhouette";   // background layer is off
+  if (src === "silhouette" && !personMask) src = "edges";
+  if (src === "edges") {
+    // Sobel edges, skipping a border so the blur's dark rim isn't an "edge".
+    const bd = Math.ceil(blur) + 2;
+    M.fill(0); S.fill(0);
+    let maxM = 0;
+    for (let y = bd; y < h - bd; y++) for (let x = bd; x < w - bd; x++) {
+      const i = y * w + x;
+      const gx = L[i - w + 1] + 2 * L[i + 1] + L[i + w + 1] - L[i - w - 1] - 2 * L[i - 1] - L[i + w - 1];
+      const gy = L[i + w - 1] + 2 * L[i + w] + L[i + w + 1] - L[i - w - 1] - 2 * L[i - w] - L[i - w + 1];
+      GX[i] = gx; GY[i] = gy;
+      const m = Math.abs(gx) + Math.abs(gy);
+      M[i] = m; if (m > maxM) maxM = m;
+    }
+    if (maxM < 1) return;
+    // Thin to 1px ridges (non-maximum suppression) and histogram the survivors.
+    const hist = new Uint32Array(256), hs = 255 / maxM;
+    for (let y = bd; y < h - bd; y++) for (let x = bd; x < w - bd; x++) {
+      const i = y * w + x, m = M[i];
+      if (m < 8) continue;
+      const ax = Math.abs(GX[i]), ay = Math.abs(GY[i]);
+      let a, b;
+      if (ay <= ax * 0.414) { a = i - 1; b = i + 1; }
+      else if (ax <= ay * 0.414) { a = i - w; b = i + w; }
+      else if (GX[i] * GY[i] > 0) { a = i - w - 1; b = i + w + 1; }
+      else { a = i - w + 1; b = i + w - 1; }
+      if (m >= M[a] && m >= M[b]) { S[i] = 1; hist[(m * hs) | 0]++; }
+    }
+    // Keep only the strongest edges: Amount is the share of the picture (0.1–5%).
+    const target = n * (+$("lnAmt").value) / 1000;
+    let cum = 0, bin = 255;
+    for (; bin > 0; bin--) { cum += hist[bin]; if (cum >= target) break; }
+    const thr = bin / hs;
+    for (let i = 0; i < n; i++) if (S[i] && M[i] < thr) S[i] = 0;
+  } else {
+    // Label every pixel, then mark where the label changes: those are the lines.
+    const bd = 2;
+    if (src === "blocks") {
+      const bm = bandMap;
+      for (let y = 0; y < h; y++) {
+        const by = Math.min(bm.h - 1, (y * bm.h / h) | 0);
+        for (let x = 0; x < w; x++) Lab[y * w + x] = bm.data[by * bm.w + Math.min(bm.w - 1, (x * bm.w / w) | 0)];
+      }
+    } else {
+      const pm = personMask;
+      for (let y = 0; y < h; y++) {
+        const my = Math.min(pm.h - 1, (y * pm.h / h) | 0);
+        for (let x = 0; x < w; x++) Lab[y * w + x] = pm.data[my * pm.w + Math.min(pm.w - 1, (x * pm.w / w) | 0)] >= 0.5 ? 1 : 0;
+      }
+      // With "Avoid outlines", push the silhouette line outward by the gap so it
+      // rings the figure just outside the inked outline instead of sitting on it.
+      const gr = $("lnAvoid").checked && $("olOn").checked ? Math.round(+$("lnGap").value * sc) : 0;
+      if (gr > 0) {
+        for (let y = 0; y < h; y++) {
+          const o = y * w; let last = -1e9;
+          for (let x = 0; x < w; x++) { if (Lab[o + x] & 1) last = x; if (x - last <= gr) Lab[o + x] |= 2; }
+          last = 1e9;
+          for (let x = w - 1; x >= 0; x--) { if (Lab[o + x] & 1) last = x; if (last - x <= gr) Lab[o + x] |= 2; }
+        }
+        for (let x = 0; x < w; x++) {
+          let last = -1e9;
+          for (let y = 0; y < h; y++) { const i = y * w + x; if (Lab[i] & 2) last = y; if (y - last <= gr) Lab[i] |= 4; }
+          last = 1e9;
+          for (let y = h - 1; y >= 0; y--) { const i = y * w + x; if (Lab[i] & 2) last = y; if (last - y <= gr) Lab[i] |= 4; }
+        }
+        for (let i = 0; i < n; i++) Lab[i] = Lab[i] & 4 ? 1 : 0;
+      }
+    }
+    S.fill(0);
+    for (let y = bd; y < h - bd; y++) for (let x = bd; x < w - bd; x++) {
+      const i = y * w + x;
+      if (Lab[i] !== Lab[i + 1] || Lab[i] !== Lab[i + w]) S[i] = 1;
+    }
+  }
+
+  // Map where the outlines are (grown by the gap). Whole lines that mostly run
+  // along an outline are dropped below; lines that only cross one stay.
+  const avoid = src !== "silhouette" &&   // the silhouette is pushed clear instead
+    $("lnAvoid").checked && $("olOn").checked && ob.T && ob.w === W && ob.h === H;
+  if (avoid) {
+    A.fill(0);
+    const T = ob.T;
+    for (let y = 0; y < H; y++) {
+      const ry = Math.min(h - 1, (y * sc) | 0) * w, off = y * W;
+      for (let x = 0; x < W; x++) if (T[off + x]) A[ry + Math.min(w - 1, (x * sc) | 0)] = 1;
+    }
+    const gr = Math.round(+$("lnGap").value * sc);
+    if (gr > 0) {          // grow the outline area by the gap (square, two passes)
+      for (let y = 0; y < h; y++) {
+        let last = -1e9; const o = y * w;
+        for (let x = 0; x < w; x++) { if (A[o + x] & 1) last = x; if (x - last <= gr) A[o + x] |= 2; }
+        last = 1e9;
+        for (let x = w - 1; x >= 0; x--) { if (A[o + x] & 1) last = x; if (last - x <= gr) A[o + x] |= 2; }
+      }
+      for (let x = 0; x < w; x++) {
+        let last = -1e9;
+        for (let y = 0; y < h; y++) { const i = y * w + x; if (A[i] & 2) last = y; if (y - last <= gr) A[i] |= 4; }
+        last = 1e9;
+        for (let y = h - 1; y >= 0; y--) { const i = y * w + x; if (A[i] & 2) last = y; if (last - y <= gr) A[i] |= 4; }
+      }
+    }
+  }
+
+  // Drop short scraps: flood-fill each connected line, erase small ones.
+  const minLen = +$("lnMin").value * sc, allow = +$("lnOvl").value / 100;
+  if (minLen > 0 || avoid) {
+    for (let i0 = 0; i0 < n; i0++) {
+      if (S[i0] !== 1) continue;
+      let head = 0, tail = 0; Q[tail++] = i0; S[i0] = 2;
+      while (head < tail) {
+        const i = Q[head++], x = i % w;
+        for (let dy = -w; dy <= w; dy += w) for (let dx = -1; dx <= 1; dx++) {
+          if ((dx === -1 && x === 0) || (dx === 1 && x === w - 1)) continue;
+          const k = i + dy + dx;
+          if (k >= 0 && k < n && S[k] === 1) { S[k] = 2; Q[tail++] = k; }
+        }
+      }
+      let near = 0;
+      if (avoid) for (let q = 0; q < tail; q++) if (A[Q[q]]) near++;
+      const keep = tail >= minLen && (!avoid || near <= tail * allow) ? 3 : 0;
+      for (let q = 0; q < tail; q++) S[Q[q]] = keep;
+    }
+    for (let i = 0; i < n; i++) S[i] = S[i] === 3 ? 1 : 0;
+  }
+
+  // Trace the 1px lines into chains of points, then straighten them
+  // (Douglas-Peucker): wobbly curves become a few straight segments.
+  if (!lb.V || lb.V.length !== n) lb.V = new Uint8Array(n);
+  const V = lb.V; V.fill(0);
+  const N8 = [1, -1, w, -w, w + 1, w - 1, -w + 1, -w - 1];   // 4-neighbours first
+  const count = i => { let c = 0; for (const o of N8) c += S[i + o]; return c; };
+  const chains = [];
+  const trace = i0 => {
+    const pts = [i0]; V[i0] = 1;
+    for (let cur = i0; ;) {
+      let nx = -1;
+      for (const o of N8) { const k = cur + o; if (S[k] && !V[k]) { nx = k; break; } }
+      if (nx < 0) break;
+      V[nx] = 1; pts.push(nx); cur = nx;
+    }
+    if (pts.length > 1) chains.push(pts.map(i => [i % w, (i / w) | 0]));
+  };
+  for (let i = 0; i < n; i++) if (S[i] && !V[i] && count(i) === 1) trace(i);
+  for (let i = 0; i < n; i++) if (S[i] && !V[i]) trace(i);
+  const eps = +$("lnStr").value * 0.6;
+  const simplify = pts => {
+    if (pts.length < 3 || eps <= 0) return pts;
+    const keep = new Uint8Array(pts.length); keep[0] = keep[pts.length - 1] = 1;
+    const stack = [[0, pts.length - 1]];
+    while (stack.length) {
+      const [s0, e0] = stack.pop();
+      const [ax, ay] = pts[s0], [bx, by] = pts[e0];
+      const dx = bx - ax, dy = by - ay, len = Math.hypot(dx, dy) || 1;
+      let best = -1, bi = -1;
+      for (let q = s0 + 1; q < e0; q++) {
+        const dd = Math.abs((pts[q][0] - ax) * dy - (pts[q][1] - ay) * dx) / len;
+        if (dd > best) { best = dd; bi = q; }
+      }
+      if (best > eps) { keep[bi] = 1; stack.push([s0, bi], [bi, e0]); }
+    }
+    return pts.filter((_, q) => keep[q]);
+  };
+
+  // Draw the straightened lines as a crisp mask (square caps, mitred corners)
+  // at a higher resolution, so the bevel edges stay sharp.
+  const m2 = Math.min(1, 960 / Math.max(W, H));
+  const w2 = Math.round(W * m2), h2 = Math.round(H * m2), n2 = w2 * h2, up = w2 / w;
+  lnOut.width = w2; lnOut.height = h2;
+  lnOctx.clearRect(0, 0, w2, h2);
+  lnOctx.setTransform(up, 0, 0, up, 0, 0);
+  lnOctx.lineWidth = +$("lnW").value * 2.5;
+  lnOctx.lineJoin = "miter"; lnOctx.miterLimit = 6; lnOctx.lineCap = "square";
+  lnOctx.strokeStyle = "#fff";
+  lnOctx.beginPath();
+  for (const c of chains) {
+    const pts = simplify(c);
+    lnOctx.moveTo(pts[0][0] + 0.5, pts[0][1] + 0.5);
+    for (let q = 1; q < pts.length; q++) lnOctx.lineTo(pts[q][0] + 0.5, pts[q][1] + 0.5);
+  }
+  lnOctx.stroke();
+  lnOctx.setTransform(1, 0, 0, 1, 0, 0);
+  const img = lnOctx.getImageData(0, 0, w2, h2), o = img.data;
+
+  // Exact distance from each line pixel to the line's edge (Felzenszwalb EDT).
+  // Its slope is constant on each side, so the bevel faces come out flat with a
+  // hard ridge between them.
+  if (!lb.D || lb.D.length !== n2) {
+    const m = Math.max(w2, h2);
+    lb.D = new Float32Array(n2); lb.f = new Float32Array(m); lb.dd = new Float32Array(m);
+    lb.v = new Int32Array(m); lb.z = new Float32Array(m + 1);
+    lb.Ds = new Float32Array(n2); lb.Dt = new Float32Array(n2);
+  }
+  const D = lb.D, F = lb.f, DD = lb.dd, VV = lb.v, Z = lb.z, INF = 1e12;
+  const edt1 = len => {
+    let k = 0; VV[0] = 0; Z[0] = -INF; Z[1] = INF;
+    for (let q = 1; q < len; q++) {
+      const isect = r0 => ((F[q] + q * q) - (F[r0] + r0 * r0)) / (2 * q - 2 * r0);
+      let sq = isect(VV[k]);
+      while (sq <= Z[k]) sq = isect(VV[--k]);   // Z[0] = -INF stops this
+      k++; VV[k] = q; Z[k] = sq; Z[k + 1] = INF;
+    }
+    k = 0;
+    for (let q = 0; q < len; q++) {
+      while (Z[k + 1] < q) k++;
+      const r0 = VV[k]; DD[q] = (q - r0) * (q - r0) + F[r0];
+    }
+  };
+  for (let i = 0; i < n2; i++) D[i] = o[i * 4 + 3] > 127 ? INF : 0;
+  for (let x = 0; x < w2; x++) {
+    for (let y = 0; y < h2; y++) F[y] = D[y * w2 + x];
+    edt1(h2);
+    for (let y = 0; y < h2; y++) D[y * w2 + x] = DD[y];
+  }
+  for (let y = 0; y < h2; y++) {
+    const off = y * w2;
+    for (let x = 0; x < w2; x++) F[x] = D[off + x];
+    edt1(w2);
+    for (let x = 0; x < w2; x++) D[off + x] = Math.sqrt(DD[x]);
+  }
+
+  // A light smoothing of the distances irons out pixel stair-steps on diagonal
+  // edges (which otherwise show as ladder stripes); the shape stays crisp.
+  const Ds = lb.Ds;
+  boxBlur(D, Ds, lb.Dt, w2, h2, 2);
+
+  // Light from the top-left: each bevel face is lit or shaded as a flat plane.
+  const [cr, cg, cb] = hexRGB($("lnCol").value);
+  const strength = +$("lnH").value / 100 * 1.1;
+  const bevel = +$("lnBev").value;
+  const flip = facing === "user" ? -1 : 1;   // front camera is shown mirrored
+  for (let y = 1; y < h2 - 1; y++) for (let x = 1; x < w2 - 1; x++) {
+    const i = y * w2 + x, j = i * 4, dv = D[i];
+    if (!dv) { o[j + 3] = 0; continue; }
+    let sh = 0;
+    if (dv <= bevel) {
+      const gx = Ds[i + 1] - Ds[i - 1], gy = Ds[i + w2] - Ds[i - w2], g = Math.hypot(gx, gy);
+      // gradient points inward; a face whose inward direction runs down-right faces the light
+      if (g > 0.3) sh = ((gx * flip + gy) / g) * 0.7071 * strength;
+      sh = sh > 1 ? 1 : sh < -1 ? -1 : sh;
+    }
+    if (sh > 0) {
+      o[j] = cr + (255 - cr) * sh; o[j + 1] = cg + (255 - cg) * sh; o[j + 2] = cb + (255 - cb) * sh;
+    } else {
+      const f = 1 + sh * 0.85;
+      o[j] = cr * f; o[j + 1] = cg * f; o[j + 2] = cb * f;
+    }
+    o[j + 3] = 255;
+  }
+  lnOctx.putImageData(img, 0, 0);
+
+  // Draw on top with a drop shadow toward the bottom-right (as seen on screen).
+  ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  const sd = +$("lnSd").value;
+  ctx.shadowColor = `rgba(0,0,0,${+$("lnSa").value / 100})`;
+  ctx.shadowBlur = +$("lnSb").value;
+  ctx.shadowOffsetX = sd * flip;
+  ctx.shadowOffsetY = sd;
+  ctx.drawImage(lnOut, 0, 0, W, H);
+  ctx.restore();
+}
+
+// Palette menu fills the pickers; touching any picker switches to Custom.
+$("palette").onchange = () => {
+  const p = PALETTES[$("palette").value];
+  if (p) for (const id in p) $(id).value = p[id];
+};
+document.querySelectorAll("input.pal").forEach(el =>
+  el.addEventListener("input", () => $("palette").value = "custom"));
+
+// Show each line-panel slider's value next to it.
+document.querySelectorAll("#linePanel input[type=range], #bgPanel input[type=range], #washPanel input[type=range], #olPanel input[type=range]").forEach(r => {
+  const v = document.createElement("span"); v.className = "val"; r.after(v);
+  const show = () => v.textContent = r.dataset.fmt === "pct" ? (r.value / 10) + "%" : r.dataset.fmt === "pct1" ? r.value + "%" : r.value;
+  r.addEventListener("input", show); show();
+});
+
+// ---- Background layer ----------------------------------------------------------
+// Repaints only the background (the person is cut out) as flat blocks of 3
+// colours. Each colour band's lighter half is a tint shown as a fine
+// pixel dither, so blocks get a printed, pixelated texture.
+const bgCv = document.createElement("canvas");
+const bgCtx = bgCv.getContext("2d", { willReadFrequently: true });
+const bgOut = document.createElement("canvas"), bgOctx = bgOut.getContext("2d");
+let bandMap = null;   // per-pixel colour band from the background layer (-1 = person)
+const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map(v => (v + 0.5) / 16);
+
+function updatePersonMask(now) {
+  if (!segmenter) return;
+  segmenter.segmentForVideo(video, now, res => {
+    const m = res.confidenceMasks && res.confidenceMasks[0];
+    if (!m) return;
+    const data = m.getAsFloat32Array();
+    if (!personMask || personMask.data.length !== data.length)
+      personMask = { data: new Float32Array(data.length), w: m.width, h: m.height };
+    personMask.data.set(data);
+  });
+}
+
+function backgroundLayer() {
+  if (!personMask) return;
+  const W = out.width, H = out.height, g = +$("bgPix").value;
+  const w = Math.max(1, Math.round(W / g)), h = Math.max(1, Math.round(H / g)), n = w * h;
+  const blur = +$("bgBlur").value / g * 2;     // keep Simplify similar at any pixel size
+  bgCv.width = w; bgCv.height = h;
+  bgCtx.filter = blur > 0.2 ? `blur(${blur.toFixed(1)}px)` : "none";
+  bgCtx.drawImage(video, 0, 0, w, h);
+  bgCtx.filter = "none";
+  const d = bgCtx.getImageData(0, 0, w, h).data;
+
+  // Which pixels are background (person confidence below the cutout edge)?
+  const pm = personMask, edge = +$("bgEdge").value / 100;
+  const isBg = new Uint8Array(n), L = new Float32Array(n);
+  const hist = new Uint32Array(256); let cnt = 0;
+  for (let y = 0; y < h; y++) {
+    const my = Math.min(pm.h - 1, (y * pm.h / h) | 0);
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x, mx = Math.min(pm.w - 1, (x * pm.w / w) | 0);
+      if (pm.data[my * pm.w + mx] >= edge) continue;
+      isBg[i] = 1;
+      const j = i * 4, l = 0.299 * d[j] + 0.587 * d[j + 1] + 0.114 * d[j + 2];
+      L[i] = l; hist[l | 0]++; cnt++;
+    }
+  }
+  if (!cnt) return;
+  // Stretch the background's own brightness range (2%–98%) so all 3 colours show.
+  let lo = 0, hi = 255, acc = 0;
+  for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc >= cnt * 0.02) { lo = v; break; } }
+  acc = 0;
+  for (let v = 255; v >= 0; v--) { acc += hist[v]; if (acc >= cnt * 0.02) { hi = v; break; } }
+  const span = Math.max(1, hi - lo), shift = +$("bgShift").value / 100;
+
+  // Three base colours and their tints (mixed toward white).
+  const tl = +$("bgTint").value / 100, amt = +$("bgAmt").value / 100;
+  const base = ["bg1", "bg2", "bg3"].map(id => hexRGB($(id).value));
+  const tint = base.map(c => c.map(v => v + (255 - v) * tl));
+
+  bgOut.width = w; bgOut.height = h;
+  const img = bgOctx.createImageData(w, h), o = img.data;
+  if (!bandMap || bandMap.data.length !== n) bandMap = { data: new Int8Array(n), w, h };
+  bandMap.data.fill(-1);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = y * w + x;
+    if (!isBg[i]) continue;
+    let t = (L[i] - lo) / span + shift;
+    t = t < 0 ? 0 : t > 0.9999 ? 0.9999 : t;
+    const band = (t * 3) | 0;            // 0 dark, 1 mid, 2 light
+    bandMap.data[i] = band;
+    const f = t * 3 - band;              // position inside the band
+    // Lower part of each band: solid colour block. Upper part: tint dots whose
+    // density rises toward the band's light end (ordered dither).
+    const split = 1 - amt;
+    let c = base[band];
+    if (f > split) {
+      const dens = (f - split) / (1 - split || 1);
+      if (dens > BAYER[(y & 3) * 4 + (x & 3)]) c = tint[band];
+    }
+    const j = i * 4;
+    o[j] = c[0]; o[j + 1] = c[1]; o[j + 2] = c[2]; o[j + 3] = 255;
+  }
+  bgOctx.putImageData(img, 0, 0);
+  ctx.save();
+  ctx.imageSmoothingEnabled = false;      // keep the tint pixels crisp
+  ctx.drawImage(bgOut, 0, 0, W, H);
+  ctx.restore();
+}
+
+// ---- Outline layer: inked edge lines drawn on top of the other layers -----------
+const olCv = document.createElement("canvas");
+const olCtx = olCv.getContext("2d", { willReadFrequently: true });
+const olOut = document.createElement("canvas"), olOctx = olOut.getContext("2d");
+let ob = {};
+// Works on the raw camera frame at full resolution (no effects, no layers).
+function computeOutlines() {
+  const W = out.width, H = out.height, sc = 1;
+  const w = Math.round(W * sc), h = Math.round(H * sc), n = w * h;
+  const blur = +$("olBlur").value;
+  olCv.width = w; olCv.height = h;
+  olCtx.filter = blur ? `blur(${blur}px)` : "none";
+  olCtx.drawImage(video, 0, 0, w, h);
+  olCtx.filter = "none";
+  const d = olCtx.getImageData(0, 0, w, h).data;
+  if (ob.n !== n) ob = { n, L: new Float32Array(n), E: new Uint8Array(n), T: new Uint8Array(n), Q: new Int32Array(n) };
+  const { L, E, T, Q } = ob;
+  for (let i = 0, j = 0; i < n; i++, j += 4) L[i] = 0.299 * d[j] + 0.587 * d[j + 1] + 0.114 * d[j + 2];
+
+  // Edges: brightness change above a threshold set by Detail.
+  const thr = 12 + (100 - +$("olDet").value) * 1.1;
+  const area = $("olArea").value, pm = personMask, useMask = area !== "all" && pm;
+  const bd = Math.ceil(blur) + 1;
+  E.fill(0);
+  for (let y = bd; y < h - bd; y++) {
+    const my = useMask ? Math.min(pm.h - 1, (y * pm.h / h) | 0) : 0;
+    for (let x = bd; x < w - bd; x++) {
+      const i = y * w + x;
+      if (useMask) {
+        const person = pm.data[my * pm.w + Math.min(pm.w - 1, (x * pm.w / w) | 0)] >= 0.5;
+        if ((area === "person") !== person) continue;
+      }
+      const gx = L[i + 1] - L[i - 1], gy = L[i + w] - L[i - w];
+      if (Math.abs(gx) + Math.abs(gy) > thr) E[i] = 1;
+    }
+  }
+  // Drop short scraps (specks and noise).
+  const minLen = +$("olMin").value * sc;
+  if (minLen > 0) {
+    for (let i0 = 0; i0 < n; i0++) {
+      if (E[i0] !== 1) continue;
+      let head = 0, tail = 0; Q[tail++] = i0; E[i0] = 2;
+      while (head < tail) {
+        const i = Q[head++], x = i % w;
+        for (let dy = -w; dy <= w; dy += w) for (let dx = -1; dx <= 1; dx++) {
+          if ((dx === -1 && x === 0) || (dx === 1 && x === w - 1)) continue;
+          const k = i + dy + dx;
+          if (k >= 0 && k < n && E[k] === 1) { E[k] = 2; Q[tail++] = k; }
+        }
+      }
+      const keep = tail >= minLen ? 3 : 0;
+      for (let q = 0; q < tail; q++) E[Q[q]] = keep;
+    }
+  }
+  // Thicken to the chosen width (round brush).
+  const r = +$("olW").value - 1;
+  const offs = [];
+  for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++)
+    if (dx * dx + dy * dy <= r * r + r) offs.push([dx, dy]);
+  T.fill(0);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    if (!E[y * w + x]) continue;
+    for (const [dx, dy] of offs) {
+      const xx = x + dx, yy = y + dy;
+      if (xx >= 0 && yy >= 0 && xx < w && yy < h) T[yy * w + xx] = 1;
+    }
+  }
+  ob.w = w; ob.h = h;
+}
+function drawOutlines() {
+  const W = out.width, H = out.height, w = ob.w, h = ob.h, n = w * h, T = ob.T;
+  if (!T || w !== W || h !== H) return;
+  const [cr, cg, cb] = hexRGB($("olCol").value);
+  olOut.width = w; olOut.height = h;
+  const img = olOctx.createImageData(w, h), o = img.data;
+  for (let i = 0, j = 0; i < n; i++, j += 4) if (T[i]) { o[j] = cr; o[j + 1] = cg; o[j + 2] = cb; o[j + 3] = 255; }
+  olOctx.putImageData(img, 0, 0);
+  ctx.save();
+  ctx.globalAlpha = +$("olOp").value / 100;
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(olOut, 0, 0, W, H);
+  ctx.restore();
+}
+
+// ---- Wash layer: a translucent sheet of colour over everything -------------------
+function washLayer() {
+  const a = +$("wsAmt").value / 100;
+  if (a <= 0) return;
+  ctx.save();
+  ctx.globalAlpha = a;
+  ctx.globalCompositeOperation = $("wsMode").value;
+  ctx.fillStyle = $("wsCol").value;
+  ctx.fillRect(0, 0, out.width, out.height);
+  ctx.restore();
+}
+
+function frame() {
+  if (!running) return;
+  try { drawFrame(); } catch (e) { console.error(e); }   // never let one bad frame stop the art
+  requestAnimationFrame(frame);
+}
+function drawFrame() {
+  if (video.readyState >= 2 && video.videoWidth) {
+    if (out.width !== video.videoWidth) {
+      out.width = video.videoWidth; out.height = video.videoHeight;
+    }
+    ctx.drawImage(video, 0, 0, out.width, out.height);
+    const now = performance.now();
+    if (now > lastTime) {
+      lastTime = now;
+      const res = landmarker.detectForVideo(video, now);
+      const faces = res.faceLandmarks || [];
+      lastFaces = faces;
+      facesEl.textContent = "Faces: " + faces.length;
+      if (maskOn) {
+        const block = +$("size").value, mode = $("mode").value;
+        if (mode === "all") applyEffect(0, 0, out.width, out.height, block);
+        else for (const pts of faces)
+          mode === "face" ? maskFace(pts, FACE, block, 0.05, 0.04)
+                          : maskFace(pts, FEATURES, block, 0.25, 0.35);
+      }
+      const ol = $("olOn").checked, olTop = $("olTop").checked, ln = $("lnOn").checked;
+      const needMask = $("bgOn").checked || (ol && $("olArea").value !== "all") ||
+                       ($("effect").value === "pop" && $("inkFaceArea").value === "person") ||
+                       (ln && $("lnSrc").value !== "edges");
+      if (needMask) updatePersonMask(now);
+      if ($("bgOn").checked) backgroundLayer(); else bandMap = null;
+      if (ol) computeOutlines();             // worked out first so raised lines can avoid them
+      if (ln) raisedLines();
+      if (ol && !olTop) drawOutlines();
+      if ($("wsOn").checked) washLayer();
+      if (ol && olTop) drawOutlines();       // on top of everything
+    }
+  }
+}
+
+$("start").onclick = () => startAll();
+async function startAll() {
+  if (running) return;
+  $("start").disabled = true;
+  try {
+    if (!navigator.mediaDevices?.getUserMedia)
+      throw new Error("This browser can't use the camera here. Open the page over https in Chrome.");
+    if (!landmarker) await loadModel();
+    await startCamera();
+    running = true;
+    $("start").hidden = true;
+    $("flip").disabled = false;
+    $("snap").disabled = false;
+    requestAnimationFrame(frame);
+  } catch (e) {
+    console.error(e);
+    const denied = e.name === "NotAllowedError";
+    setStatus(denied
+      ? "Camera permission was blocked.<br>Tap the icon left of the address bar, allow Camera, then reload."
+      : "Couldn't start: " + (e.message || e));
+    $("start").disabled = false;
+    return;
+  }
+  keepAwake();
+}
+
+$("flip").onclick = async () => {
+  facing = facing === "user" ? "environment" : "user";
+  localStorage.setItem("fpc-facing", facing);
+  try { await startCamera(); }
+  catch (e) { setStatus("Couldn't switch camera: " + (e.message || e)); }
+};
+
+function updateSizeLabel() {
+  $("sizeLabel").textContent = $("effect").value === "pixel" ? "Pixel size" : "Dot size";
+  $("sizeVal").textContent = $("size").value;
+}
+$("effect").onchange = () => {
+  updateSizeLabel();
+  const pop = $("effect").value === "pop";
+  document.querySelectorAll(".pop").forEach(el => el.hidden = !pop);
+};
+$("inkLevel").oninput = () => $("inkVal").textContent = $("inkLevel").value;
+$("inkLevelBg").oninput = () => $("inkBgVal").textContent = $("inkLevelBg").value;
+$("size").oninput = updateSizeLabel;
+
+function syncOlBtn() {
+  const on = $("olOn").checked;
+  $("olBtn").setAttribute("aria-pressed", on);
+  $("olBtn").textContent = on ? "Outlines on" : "Outlines off";
+}
+$("olBtn").onclick = () => {
+  $("olOn").checked = !$("olOn").checked;
+  syncOlBtn();
+  $("olOn").dispatchEvent(new Event("change", { bubbles: true }));   // saves settings
+};
+$("olOn").addEventListener("change", syncOlBtn);
+
+$("toggle").onclick = () => {
+  maskOn = !maskOn;
+  $("toggle").setAttribute("aria-pressed", maskOn);
+  $("toggle").textContent = maskOn ? "Mask on" : "Mask off";
+};
+
+$("snap").onclick = () => {
+  // Save what's on screen, mirrored the same way for the front camera.
+  const c = document.createElement("canvas");
+  c.width = out.width; c.height = out.height;
+  const g = c.getContext("2d");
+  if (facing === "user") { g.translate(c.width, 0); g.scale(-1, 1); }
+  g.drawImage(out, 0, 0);
+  c.toBlob(b => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(b);
+    a.download = "pixelated-" + Date.now() + ".png";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  }, "image/png");
+};
+
+// ---- Saving settings ---------------------------------------------------------
+// Every control in the bar is saved in this browser automatically and restored
+// next time; named looks are kept alongside.
+const controls = [...document.querySelectorAll("#bar input, #bar select")]
+  .filter(el => el.id && el.id !== "looks");
+const getSettings = () => {
+  const st = { _maskOn: maskOn };
+  for (const el of controls) st[el.id] = el.type === "checkbox" ? el.checked : el.value;
+  return st;
+};
+const DEFAULTS = getSettings();
+function applySettings(st) {
+  for (const el of controls) {
+    if (!(el.id in st)) continue;
+    if (el.type === "checkbox") el.checked = !!st[el.id]; else el.value = st[el.id];
+  }
+  if ("_maskOn" in st && st._maskOn !== maskOn) $("toggle").click();
+  // refresh the labels and which controls are shown
+  document.querySelectorAll("#bar input[type=range]").forEach(r => r.dispatchEvent(new Event("input")));
+  updateSizeLabel();
+  document.querySelectorAll(".pop").forEach(el => el.hidden = $("effect").value !== "pop");
+  syncOlBtn();
+}
+const saveNow = () => { try { localStorage.setItem("fpc-settings", JSON.stringify(getSettings())); } catch {} };
+$("bar").addEventListener("input", saveNow);
+$("bar").addEventListener("change", saveNow);
+$("toggle").addEventListener("click", saveNow);
+
+const loadLooks = () => { try { return JSON.parse(localStorage.getItem("fpc-looks")) || {}; } catch { return {}; } };
+function refreshLooks(selected = "") {
+  const sel = $("looks"), looks = loadLooks();
+  sel.length = 1;
+  for (const name of Object.keys(looks).sort()) sel.add(new Option(name, name));
+  sel.value = selected;
+}
+$("looks").onchange = () => {
+  const st = loadLooks()[$("looks").value];
+  if (st) { applySettings(st); saveNow(); }
+};
+$("lookSave").onclick = () => {
+  const name = (prompt("Name for this look:", $("looks").value || "") || "").trim();
+  if (!name) return;
+  const looks = loadLooks(); looks[name] = getSettings();
+  localStorage.setItem("fpc-looks", JSON.stringify(looks));
+  refreshLooks(name);
+};
+$("lookDel").onclick = () => {
+  const name = $("looks").value;
+  if (!name || !confirm(`Delete the look "${name}"?`)) return;
+  const looks = loadLooks(); delete looks[name];
+  localStorage.setItem("fpc-looks", JSON.stringify(looks));
+  refreshLooks();
+};
+$("lookReset").onclick = () => { applySettings(DEFAULTS); saveNow(); refreshLooks(); };
+
+refreshLooks();
+try {
+  const st = JSON.parse(localStorage.getItem("fpc-settings"));
+  if (st) applySettings(st);
+} catch {}
+
+// ---- Wall mode -----------------------------------------------------------------
+// Keep the screen from sleeping while the art runs (re-asked when the page returns).
+let wakeLock = null;
+async function keepAwake() {
+  if (!$("dispWake").checked || !("wakeLock" in navigator) || !running) return;
+  try {
+    if (!wakeLock) {
+      wakeLock = await navigator.wakeLock.request("screen");
+      wakeLock.addEventListener("release", () => wakeLock = null);
+    }
+  } catch (e) { console.warn("Wake lock unavailable", e); }
+}
+$("dispWake").addEventListener("change", () => {
+  if ($("dispWake").checked) keepAwake(); else if (wakeLock) wakeLock.release();
+});
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState !== "visible" || !running) return;
+  keepAwake();
+  // Some tablets pause the camera in the background; make sure it's live again.
+  if (!stream || stream.getVideoTracks().every(t => t.readyState === "ended")) scheduleRestart();
+  else video.play().catch(() => {});
+});
+
+// Gallery mode: full screen, controls hidden. Tap the picture to bring up
+// "Show controls" / "Full screen" for a few seconds.
+let hintTimer = null;
+function applyFit() {
+  document.body.classList.toggle("fill", $("dispFit").value === "fill");
+  document.body.classList.toggle("fit", $("dispFit").value === "fit");
+}
+$("dispFit").addEventListener("change", applyFit);
+async function goFullscreen() {
+  try {
+    if (!document.fullscreenElement) await document.documentElement.requestFullscreen({ navigationUI: "hide" });
+  } catch (e) { console.warn("Full screen refused", e); }
+}
+function enterGallery(full = true) {
+  applyFit();
+  document.body.classList.add("gallery");
+  localStorage.setItem("fpc-gallery", "1");
+  if (full) goFullscreen();
+}
+function exitGallery() {
+  document.body.classList.remove("gallery");
+  localStorage.setItem("fpc-gallery", "0");
+  $("galleryHint").classList.add("hide");
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+}
+$("gallery").onclick = () => enterGallery(true);
+$("ghShow").onclick = e => { e.stopPropagation(); exitGallery(); };
+$("ghFull").onclick = e => { e.stopPropagation(); goFullscreen(); hideHintSoon(); };
+function hideHintSoon() {
+  clearTimeout(hintTimer);
+  hintTimer = setTimeout(() => $("galleryHint").classList.add("hide"), 4000);
+}
+$("stage").addEventListener("click", () => {
+  if (!document.body.classList.contains("gallery")) return;
+  $("ghFull").hidden = !!document.fullscreenElement;
+  $("galleryHint").classList.remove("hide");
+  hideHintSoon();
+});
+
+// Start by itself if the camera was allowed before, and reopen in gallery mode
+// if asked to (as a home-screen app it's already full screen).
+(async () => {
+  if ($("dispGal").checked) enterGallery(false);
+  if (!$("dispAuto").checked) return;
+  try {
+    const perm = await navigator.permissions.query({ name: "camera" });
+    if (perm.state === "granted") startAll();
+  } catch {}
+})();
+
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+</script>
+</body>
+</html>
