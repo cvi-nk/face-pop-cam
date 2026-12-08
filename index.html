@@ -186,6 +186,7 @@
     <label class="row"><span class="lbl"><span>Ignore short bits</span><span class="val"></span></span><input id="lnMin" type="range" min="0" max="400" value="120"></label>
     <label class="row"><span class="lbl"><span>Simplify</span><span class="val"></span></span><input id="lnBlur" type="range" min="0" max="16" value="6"></label>
     <label class="row"><span class="lbl"><span>Straighten</span><span class="val"></span></span><input id="lnStr" type="range" min="0" max="12" value="4"></label>
+    <label class="row"><span class="lbl"><span>Smooth</span><span class="val"></span></span><input id="lnSm" type="range" min="0" max="10" value="5"></label>
     <label class="row"><span class="lbl"><span>Thickness</span><span class="val"></span></span><input id="lnW" type="range" min="0.4" max="6" value="2" step="0.1"></label>
     <h3>Height &amp; shadow</h3>
     <label class="row"><span class="lbl"><span>Bevel</span><span class="val"></span></span><input id="lnBev" type="range" min="1" max="12" value="4"></label>
@@ -779,9 +780,42 @@ function raisedLines() {
   };
   for (let i = 0; i < n; i++) if (S[i] && !V[i] && count(i) === 1) trace(i);
   for (let i = 0; i < n; i++) if (S[i] && !V[i]) trace(i);
+  // Smooth: average each point with its neighbours along the line, which turns
+  // the pixel stair-steps into flowing curves (closed loops wrap around).
+  const sm = +$("lnSm").value;
+  const smooth = pts => {
+    const L = pts.length;
+    if (!sm || L < 4) return pts;
+    const [fx, fy] = pts[0], [lx, ly] = pts[L - 1];
+    const closed = Math.abs(fx - lx) <= 1 && Math.abs(fy - ly) <= 1 && L > 8;
+    let a = pts;
+    const r = Math.min(sm, (L / 3) | 0);
+    for (let pass = 0; pass < 2; pass++) {
+      const b = new Array(L);
+      for (let q = 0; q < L; q++) {
+        let sx = 0, sy = 0, c = 0;
+        for (let k = -r; k <= r; k++) {
+          let t = q + k;
+          if (closed) t = (t + L) % L; else if (t < 0 || t >= L) continue;
+          sx += a[t][0]; sy += a[t][1]; c++;
+        }
+        b[q] = [sx / c, sy / c];
+      }
+      if (!closed) { b[0] = a[0]; b[L - 1] = a[L - 1]; }   // ends stay put
+      a = b;
+    }
+    if (closed) a.push(a[0]);
+    return a;
+  };
   const eps = +$("lnStr").value * 0.6;
   const simplify = pts => {
     if (pts.length < 3 || eps <= 0) return pts;
+    // A closed loop (ends meet) is straightened as two halves.
+    const L = pts.length, e = pts[L - 1];
+    if (L > 6 && Math.hypot(pts[0][0] - e[0], pts[0][1] - e[1]) < 2) {
+      const m = L >> 1;
+      return simplify(pts.slice(0, m + 1)).concat(simplify(pts.slice(m)).slice(1));
+    }
     const keep = new Uint8Array(pts.length); keep[0] = keep[pts.length - 1] = 1;
     const stack = [[0, pts.length - 1]];
     while (stack.length) {
@@ -800,19 +834,27 @@ function raisedLines() {
 
   // Draw the straightened lines as a crisp mask (square caps, mitred corners)
   // at a higher resolution, so the bevel edges stay sharp.
-  const m2 = Math.min(1, 960 / Math.max(W, H));
+  const m2 = Math.min(1, 1280 / Math.max(W, H));
   const w2 = Math.round(W * m2), h2 = Math.round(H * m2), n2 = w2 * h2, up = w2 / w;
   lnOut.width = w2; lnOut.height = h2;
   lnOctx.clearRect(0, 0, w2, h2);
   lnOctx.setTransform(up, 0, 0, up, 0, 0);
   lnOctx.lineWidth = +$("lnW").value * 2.5;
-  lnOctx.lineJoin = "miter"; lnOctx.miterLimit = 6; lnOctx.lineCap = "square";
+  if (sm) { lnOctx.lineJoin = "round"; lnOctx.lineCap = "round"; }
+  else { lnOctx.lineJoin = "miter"; lnOctx.miterLimit = 6; lnOctx.lineCap = "square"; }
   lnOctx.strokeStyle = "#fff";
   lnOctx.beginPath();
   for (const c of chains) {
-    const pts = simplify(c);
-    lnOctx.moveTo(pts[0][0] + 0.5, pts[0][1] + 0.5);
-    for (let q = 1; q < pts.length; q++) lnOctx.lineTo(pts[q][0] + 0.5, pts[q][1] + 0.5);
+    const pts = simplify(smooth(c)), P = q => [pts[q][0] + 0.5, pts[q][1] + 0.5];
+    lnOctx.moveTo(...P(0));
+    if (sm && pts.length > 2) {
+      // curves through the midpoints, using each point as the bend
+      for (let q = 1; q < pts.length - 1; q++) {
+        const [x, y] = P(q), [nx, ny] = P(q + 1);
+        lnOctx.quadraticCurveTo(x, y, (x + nx) / 2, (y + ny) / 2);
+      }
+      lnOctx.lineTo(...P(pts.length - 1));
+    } else for (let q = 1; q < pts.length; q++) lnOctx.lineTo(...P(q));
   }
   lnOctx.stroke();
   lnOctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -842,7 +884,9 @@ function raisedLines() {
       const r0 = VV[k]; DD[q] = (q - r0) * (q - r0) + F[r0];
     }
   };
-  for (let i = 0; i < n2; i++) D[i] = o[i * 4 + 3] > 127 ? INF : 0;
+  if (!lb.cov || lb.cov.length !== n2) lb.cov = new Uint8Array(n2);
+  const cov = lb.cov;
+  for (let i = 0; i < n2; i++) { cov[i] = o[i * 4 + 3]; D[i] = cov[i] ? INF : 0; }
   for (let x = 0; x < w2; x++) {
     for (let y = 0; y < h2; y++) F[y] = D[y * w2 + x];
     edt1(h2);
@@ -881,7 +925,7 @@ function raisedLines() {
       const f = 1 + sh * 0.85;
       o[j] = cr * f; o[j + 1] = cg * f; o[j + 2] = cb * f;
     }
-    o[j + 3] = 255;
+    o[j + 3] = cov[i];   // soft, anti-aliased edge from the stroke itself
   }
   lnOctx.putImageData(img, 0, 0);
 
