@@ -332,7 +332,7 @@ function pixelate(x, y, w, h, block) {
   const sw = Math.max(1, Math.round(w / block)), sh = Math.max(1, Math.round(h / block));
   tmp.width = sw; tmp.height = sh;
   tctx.imageSmoothingEnabled = true;
-  tctx.drawImage(src, x, y, w, h, 0, 0, sw, sh);
+  tctx.drawImage(camSrc, x, y, w, h, 0, 0, sw, sh);
   ctx.imageSmoothingEnabled = false;
   ctx.drawImage(tmp, 0, 0, sw, sh, x, y, w, h);
 }
@@ -381,7 +381,7 @@ function halftone(x, y, w, h, dot, colour, pop = false) {
   const sat = +$("colSat").value / 100;
   tctx.filter = pop ? `saturate(${(1.8 * sat).toFixed(2)}) contrast(1.15)`   // punchier pop colours
                     : `saturate(${sat.toFixed(2)})`;
-  tctx.drawImage(src, x, y, w, h, 0, 0, sw, sh);
+  tctx.drawImage(camSrc, x, y, w, h, 0, 0, sw, sh);
   tctx.filter = "none";
   const px = tctx.getImageData(0, 0, sw, sh).data;
   const dark = darkPaper();
@@ -455,7 +455,7 @@ function inkLayer(x, y, w, h) {
   const iw = Math.max(1, Math.round(w * sc)), ih = Math.max(1, Math.round(h * sc));
   inkCv.width = iw; inkCv.height = ih;
   ictx.filter = "blur(1px)";
-  ictx.drawImage(src, x, y, w, h, 0, 0, iw, ih);
+  ictx.drawImage(camSrc, x, y, w, h, 0, 0, iw, ih);
   ictx.filter = "none";
   const img = ictx.getImageData(0, 0, iw, ih), d = img.data;
   const n = iw * ih, L = new Float32Array(n);
@@ -567,7 +567,7 @@ function raisedLines() {
   const blur = +$("lnBlur").value;
   lnCv.width = w; lnCv.height = h;
   lnCtx.filter = blur ? `blur(${blur}px)` : "none";
-  lnCtx.drawImage(src, 0, 0, w, h);
+  lnCtx.drawImage(camSrc, 0, 0, w, h);
   lnCtx.filter = "none";
   const d = lnCtx.getImageData(0, 0, w, h).data;
   if (lb.n !== n) lb = { n, L: new Float32Array(n), GX: new Float32Array(n),
@@ -889,7 +889,7 @@ function backgroundLayer() {
   const blur = +$("bgBlur").value / g * 2;     // keep Simplify similar at any pixel size
   bgCv.width = w; bgCv.height = h;
   bgCtx.filter = blur > 0.2 ? `blur(${blur.toFixed(1)}px)` : "none";
-  bgCtx.drawImage(src, 0, 0, w, h);
+  bgCtx.drawImage(camSrc, 0, 0, w, h);
   bgCtx.filter = "none";
   const d = bgCtx.getImageData(0, 0, w, h).data;
 
@@ -1115,15 +1115,15 @@ function frame() {
 // works from the adjusted colours. Face finding, the person cutout and the
 // outlines still read the raw camera.
 const srcCv = document.createElement("canvas"), srcCtx = srcCv.getContext("2d");
-let src = video;
+let camSrc = video;
 function updateSource() {
   const h = +$("hsvH").value, sat = +$("hsvS").value, v = +$("hsvV").value, c = +$("hsvC").value;
-  if (!$("hsvOn").checked || (!h && sat === 100 && v === 100 && c === 100)) { src = video; return; }
+  if (!$("hsvOn").checked || (!h && sat === 100 && v === 100 && c === 100)) { camSrc = video; return; }
   if (srcCv.width !== out.width || srcCv.height !== out.height) { srcCv.width = out.width; srcCv.height = out.height; }
   srcCtx.filter = `hue-rotate(${h}deg) saturate(${sat}%) brightness(${v}%) contrast(${c}%)`;
   srcCtx.drawImage(video, 0, 0, out.width, out.height);
   srcCtx.filter = "none";
-  src = srcCv;
+  camSrc = srcCv;
 }
 function drawFrame() {
   if (video.readyState >= 2 && video.videoWidth) {
@@ -1131,7 +1131,7 @@ function drawFrame() {
       out.width = video.videoWidth; out.height = video.videoHeight;
     }
     updateSource();
-    ctx.drawImage(src, 0, 0, out.width, out.height);
+    ctx.drawImage(camSrc, 0, 0, out.width, out.height);
     const now = performance.now();
     if (now > lastTime) {
       lastTime = now;
