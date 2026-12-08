@@ -1359,6 +1359,14 @@ function hairLayer(now) {
   hrCtx.filter = "none";
   const d = hrCtx.getImageData(0, 0, w, h).data;
   for (let i = 0, j = 0; i < n; i++, j += 4) L[i] = (0.299 * d[j] + 0.587 * d[j + 1] + 0.114 * d[j + 2]) / 255;
+  // Hair always belongs to a person: cut away anything the hair finder
+  // sees outside the person (reeds, trees and other hair-like textures).
+  const clipToPerson = () => {
+    if (area !== "hair" || !personMask) return;
+    hrMkCtx.globalCompositeOperation = "destination-in";
+    hrMkCtx.drawImage(maskCanvas(personMask), 0, 0, w, h);
+    hrMkCtx.globalCompositeOperation = "source-over";
+  };
   // mask, scaled up smoothly (and a blurred copy for the raised edge)
   const rim = +$("hrRim").value;
   if (mk) {
@@ -1367,8 +1375,10 @@ function hairLayer(now) {
     hrMkCtx.filter = "blur(1px)";
     hrMkCtx.drawImage(maskCanvas(mk), 0, 0, w, h);
     hrMkCtx.filter = "none";
+    clipToPerson();
     const md = hrMkCtx.getImageData(0, 0, w, h).data;
-    for (let i = 0; i < n; i++) A[i] = md[i * 4 + 3] / 255;
+    // firm up the edge: weak "maybe hair" guesses drop out instead of smearing
+    for (let i = 0; i < n; i++) { let t = (md[i * 4 + 3] / 255 - 0.3) / 0.4; t = t < 0 ? 0 : t > 1 ? 1 : t; A[i] = t * t * (3 - 2 * t); }
   } else A.fill(1);
   // the edge bevel uses a softened mask as extra height
   let R = null;
@@ -1377,6 +1387,7 @@ function hairLayer(now) {
     hrMkCtx.filter = `blur(${(rim * 1.5 * w / 960).toFixed(1)}px)`;
     hrMkCtx.drawImage(maskCanvas(mk), 0, 0, w, h);
     hrMkCtx.filter = "none";
+    clipToPerson();
     const md = hrMkCtx.getImageData(0, 0, w, h).data;
     R = hb.R && hb.R.length === n ? hb.R : (hb.R = new Float32Array(n));
     for (let i = 0; i < n; i++) R[i] = md[i * 4 + 3] / 255 * rim * 0.12;
@@ -1489,7 +1500,7 @@ function drawFrame() {
       const ol = $("olOn").checked, olTop = $("olTop").checked, ln = $("lnOn").checked;
       const hr = $("hrOn").checked;
       const needMask = $("bgOn").checked || ($("hsvOn").checked && +$("hsvBlur").value > 0) ||
-                       (hr && $("hrArea").value === "person") || (ol && $("olArea").value !== "all") ||
+                       (hr && $("hrArea").value !== "all") || (ol && $("olArea").value !== "all") ||
                        ($("effect").value === "pop" && $("inkFaceArea").value === "person") ||
                        (ln && $("lnSrc").value !== "edges");
       if (needMask) updatePersonMask(now);
