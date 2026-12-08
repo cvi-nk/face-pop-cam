@@ -10,47 +10,108 @@
 <style>
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
-  html, body { margin: 0; height: 100%; background: #111; color: #eee;
-    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-  body { display: flex; flex-direction: column; }
-  #stage { flex: 1; position: relative; display: flex; align-items: center;
-    justify-content: center; overflow: hidden; }
-  canvas { max-width: 100%; max-height: 100%; }
+  html, body { margin: 0; height: 100%; background: #000; color: #f2f2f2; overflow: hidden;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    -webkit-tap-highlight-color: transparent; }
+  /* The picture always fills the screen; controls float over it. */
+  #stage { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; }
+  canvas { width: 100vw; height: 100vh; object-fit: contain; display: block; }
+  body.fill canvas { object-fit: cover; }
   canvas.mirror { transform: scaleX(-1); }
-  /* Gallery mode: picture fills the whole screen, controls hidden */
-  body.gallery #bar, body.gallery #faces { display: none; }
-  body.gallery { cursor: none; }
-  body.gallery.fill canvas { width: 100vw; height: 100vh; max-width: none; max-height: none;
-    object-fit: cover; }
-  body.gallery.fit canvas { width: 100vw; height: 100vh; max-width: none; max-height: none;
-    object-fit: contain; }
-  #galleryHint { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
-    display: flex; gap: 12px; padding: 10px; border-radius: 14px; background: rgba(0,0,0,.6);
-    transition: opacity .3s; z-index: 10; }
-  #galleryHint.hide { opacity: 0; pointer-events: none; }
   video { display: none; }
   #status { position: absolute; inset: 0; display: flex; align-items: center;
-    justify-content: center; text-align: center; padding: 24px; font-size: 18px;
-    line-height: 1.5; }
+    justify-content: center; text-align: center; padding: 24px; font-size: 20px; line-height: 1.5; }
   #status.hidden { display: none; }
-  #faces { position: absolute; top: 12px; left: 12px; background: rgba(0,0,0,.55);
+  #faces { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); background: rgba(0,0,0,.45);
     padding: 6px 12px; border-radius: 999px; font-size: 14px; }
-  #bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
-    justify-content: center; padding: 12px; background: #1c1c1c;
-    padding-bottom: max(12px, env(safe-area-inset-bottom)); }
-  button, select { font: inherit; font-size: 16px; padding: 10px 16px; border-radius: 10px;
-    border: 1px solid #444; background: #2a2a2a; color: #eee; }
-  button:active { background: #3a3a3a; }
-  button[aria-pressed="false"] { opacity: .6; }
-  label { display: flex; align-items: center; gap: 8px; font-size: 15px; }
-  input[type=range] { width: 140px; }
-  details.panel { flex-basis: 100%; text-align: center; }
-  details.panel summary { display: inline-block; cursor: pointer; font-size: 16px;
-    padding: 10px 16px; border-radius: 10px; border: 1px solid #444; background: #2a2a2a; }
-  details.panel .grid { display: flex; flex-wrap: wrap; gap: 10px 20px; justify-content: center;
-    padding-top: 10px; }
-  .val { min-width: 2.5em; text-align: left; opacity: .8; }
-  input[type=color] { width: 44px; height: 32px; border: none; background: none; padding: 0; }
+
+  /* ---- floating button rail ---- */
+  #rail { position: fixed; top: 50%; right: max(10px, env(safe-area-inset-right));
+    transform: translateY(-50%); display: flex; flex-direction: column; gap: 6px;
+    max-height: calc(100vh - 20px); overflow-y: auto; scrollbar-width: none;
+    padding: 6px; border-radius: 22px; z-index: 5; transition: opacity .5s; }
+  body.swap #rail { right: auto; left: max(10px, env(safe-area-inset-left)); }
+  body.idle #rail { opacity: .18; }
+  .rb { position: relative; width: 64px; padding: 8px 0 6px; border: none; border-radius: 16px;
+    background: rgba(0,0,0,.38); color: #fff; font: inherit; font-size: 11px; letter-spacing: .02em;
+    display: flex; flex-direction: column; align-items: center; gap: 3px; cursor: pointer;
+    text-shadow: 0 1px 2px rgba(0,0,0,.8); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); }
+  .rb svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 1.8;
+    stroke-linecap: round; stroke-linejoin: round; filter: drop-shadow(0 1px 1px rgba(0,0,0,.7)); }
+  .rb:active { background: rgba(255,255,255,.25); }
+  .rb.open { background: rgba(255,255,255,.9); color: #111; text-shadow: none; }
+  .rb.open svg { filter: none; }
+  .rb:disabled { opacity: .35; }
+  .rb.layer::after { content: ""; position: absolute; top: 7px; right: 9px; width: 8px; height: 8px;
+    border-radius: 50%; background: #4cd964; box-shadow: 0 0 0 1.5px rgba(0,0,0,.5); }
+  .rb.layer.off::after { background: transparent; box-shadow: 0 0 0 1.5px rgba(255,255,255,.7); }
+  .rb.layer.off { color: rgba(255,255,255,.6); }
+  .rb.layer.off.open { color: #555; }
+  .rb.primary { background: #ff5a36; }
+  .sep { height: 1px; margin: 2px 10px; background: rgba(255,255,255,.25); flex: none; }
+
+  /* ---- settings sheet (one at a time, see-through) ---- */
+  .sheet { position: fixed; top: 10px; left: max(10px, env(safe-area-inset-left));
+    width: min(320px, calc(100vw - 110px)); max-height: calc(100vh - 20px); overflow-y: auto;
+    background: rgba(12,12,12,.55); border-radius: 18px; padding: 0 14px 14px; z-index: 6;
+    box-shadow: 0 6px 30px rgba(0,0,0,.35); scrollbar-width: thin;
+    transition: background .15s; }
+  body.swap .sheet { left: auto; right: max(10px, env(safe-area-inset-right)); }
+  .sheet header { position: sticky; top: 0; display: flex; align-items: center; gap: 8px;
+    padding: 12px 0 10px; margin-bottom: 4px; background: inherit; z-index: 1; }
+  .sheet h2 { flex: 1; margin: 0; font-size: 17px; font-weight: 600; }
+  .sheet header .ib { width: 36px; height: 36px; border-radius: 50%; border: none;
+    background: rgba(255,255,255,.14); color: #fff; font-size: 18px; line-height: 1; cursor: pointer; }
+  .sheet .row { display: block; padding: 7px 0; font-size: 14px; }
+  .sheet .row > .lbl { display: flex; justify-content: space-between; margin-bottom: 4px;
+    text-shadow: 0 1px 2px rgba(0,0,0,.9); }
+  .sheet .val { opacity: .75; font-variant-numeric: tabular-nums; }
+  .sheet input[type=range] { width: 100%; margin: 0; height: 28px; accent-color: #ff5a36; }
+  .sheet .colours { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; padding: 6px 0; }
+  .sheet .colours label { display: flex; flex-direction: column; align-items: center; gap: 4px;
+    font-size: 12px; text-align: center; }
+  input[type=color] { width: 48px; height: 40px; border: 2px solid rgba(255,255,255,.5);
+    border-radius: 12px; padding: 0; background: none; cursor: pointer; }
+  input[type=color]::-webkit-color-swatch-wrapper { padding: 0; }
+  input[type=color]::-webkit-color-swatch { border: none; border-radius: 10px; }
+  .sheet .check { display: flex; align-items: center; gap: 10px; padding: 8px 0; font-size: 14px; }
+  .sheet h3 { margin: 12px 0 2px; font-size: 12px; font-weight: 600; text-transform: uppercase;
+    letter-spacing: .08em; opacity: .6; }
+  .sheet .btns { display: flex; flex-wrap: wrap; gap: 8px; padding: 6px 0; }
+  .sheet .btns button, .sheet select { font: inherit; font-size: 14px; padding: 9px 12px; border-radius: 10px;
+    border: none; background: rgba(255,255,255,.16); color: #fff; }
+  .sheet select { width: 100%; }
+  .sheet select option { color: #000; }
+  /* choice chips built from <select class="chips"> */
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chips button { font: inherit; font-size: 13px; padding: 8px 11px; border-radius: 999px; border: none;
+    background: rgba(255,255,255,.14); color: #fff; cursor: pointer; }
+  .chips button[aria-pressed="true"] { background: #fff; color: #111; font-weight: 600; }
+  /* on/off switches */
+  input.sw { appearance: none; -webkit-appearance: none; width: 46px; height: 28px; flex: none;
+    border-radius: 999px; background: rgba(255,255,255,.25); position: relative; margin: 0;
+    cursor: pointer; transition: background .2s; }
+  input.sw::after { content: ""; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px;
+    border-radius: 50%; background: #fff; transition: transform .2s; box-shadow: 0 1px 3px rgba(0,0,0,.4); }
+  input.sw:checked { background: #4cd964; }
+  input.sw:checked::after { transform: translateX(18px); }
+  /* While a slider is being dragged everything else in the sheet goes clear,
+     so the picture can be seen. */
+  body.adjusting .sheet { background: transparent; box-shadow: none; }
+  body.adjusting .sheet * { visibility: hidden; }
+  body.adjusting .sheet .row.active, body.adjusting .sheet .row.active * { visibility: visible; }
+  body.adjusting .sheet .row.active { background: rgba(0,0,0,.45); border-radius: 12px; padding: 7px 10px; margin: 0 -10px; }
+  body.adjusting #rail { opacity: 0; }
+
+  /* Gallery mode: picture only; tap to bring up the hint buttons */
+  body.gallery #rail, body.gallery .sheet, body.gallery #faces { display: none; }
+  body.gallery { cursor: none; }
+  #galleryHint { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
+    display: flex; gap: 12px; padding: 10px; border-radius: 16px; background: rgba(0,0,0,.55);
+    transition: opacity .3s; z-index: 10; }
+  #galleryHint button { font: inherit; font-size: 16px; padding: 12px 18px; border-radius: 12px;
+    border: none; background: rgba(255,255,255,.18); color: #fff; }
+  #galleryHint.hide { opacity: 0; pointer-events: none; }
 </style>
 </head>
 <body>
@@ -61,161 +122,108 @@
     <button id="ghShow">Show controls</button>
     <button id="ghFull">Full screen</button>
   </div>
-  <div id="status">Tap <b>&nbsp;Start camera&nbsp;</b> below.</div>
+  <div id="status">Tap <b>&nbsp;Start&nbsp;</b> to turn on the camera.</div>
 </div>
 <video id="cam" playsinline muted></video>
-<div id="bar">
-  <button id="start">Start camera</button>
-  <button id="flip" disabled>Switch camera</button>
-  <select id="effect" aria-label="Effect">
-    <option value="pixel">Pixelate</option>
-    <option value="cmyk">Halftone (colour)</option>
-    <option value="mono">Halftone (black)</option>
-    <option value="pop">Pop art (black ink + dots)</option>
-  </select>
-  <select id="mode" aria-label="Where to apply it">
-    <option value="features">Eyes, brows, nose, mouth</option>
-    <option value="face">Whole face</option>
-    <option value="all">Whole picture</option>
-  </select>
-  <label><span id="sizeLabel">Pixel size</span>
-    <input id="size" type="range" min="4" max="40" value="14">
-    <span id="sizeVal">14</span></label>
-  <label class="pop" hidden>Black level: face
-    <input id="inkLevel" type="range" min="0" max="200" value="70">
-    <span id="inkVal">70</span></label>
-  <label class="pop" hidden>Black level: background
-    <input id="inkLevelBg" type="range" min="0" max="200" value="70">
-    <span id="inkBgVal">70</span></label>
-  <label class="pop" hidden>Face level covers
-    <select id="inkFaceArea">
-      <option value="face">Face only</option>
-      <option value="person">Whole person</option>
-    </select></label>
-  <button id="olBtn" aria-pressed="true">Outlines on</button>
-  <button id="toggle" aria-pressed="true">Mask on</button>
-  <button id="snap" disabled>Save photo</button>
-  <button id="gallery">Gallery mode (full screen)</button>
-  <details id="dispPanel" class="panel">
-    <summary>Display &amp; wall mode</summary>
-    <div class="grid">
-      <label>Picture in gallery mode
-        <select id="dispFit">
-          <option value="fill">Fill screen (crops edges)</option>
-          <option value="fit">Fit whole picture</option>
-        </select></label>
-      <label><input id="dispAuto" type="checkbox" checked> Start camera automatically</label>
-      <label><input id="dispGal" type="checkbox"> Open in gallery mode</label>
-      <label><input id="dispWake" type="checkbox" checked> Keep screen on</label>
+<div id="ui">
+<nav id="rail">
+  <button id="start" class="rb primary"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z" fill="currentColor"/></svg>Start</button>
+  <button id="flip" class="rb" disabled><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><path d="M9 13a3 3 0 0 1 5-2l1 1M15 14a3 3 0 0 1-5 2l-1-1"/></svg>Flip cam</button>
+  <div class="sep"></div>
+  <button id="rEffect" class="rb" data-sheet="sEffect"><svg viewBox="0 0 24 24"><circle cx="7" cy="7" r="2.2"/><circle cx="14" cy="7" r="1.6"/><circle cx="19" cy="7" r="1"/><circle cx="7" cy="14" r="1.6"/><circle cx="14" cy="14" r="2.2"/><circle cx="19" cy="14" r="1.6"/><circle cx="7" cy="20" r="1"/><circle cx="14" cy="20" r="1.6"/><circle cx="19" cy="20" r="2.2"/></svg>Effect</button>
+  <button id="rBg" class="rb layer" data-sheet="sBg" data-layer="bgOn"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 15l5-5 4 4 3-3 6 6"/></svg>Backdrop</button>
+  <button id="rLn" class="rb layer" data-sheet="sLn" data-layer="lnOn"><svg viewBox="0 0 24 24"><path d="M3 17l6-8 4 5 3-4 5 7"/><path d="M3 20l6-8 4 5 3-4 5 7" opacity=".45"/></svg>Raised</button>
+  <button id="rOl" class="rb layer" data-sheet="sOl" data-layer="olOn"><svg viewBox="0 0 24 24"><path d="M12 3c4 0 7 3 7 7 0 5-4 8-7 11-3-3-7-6-7-11 0-4 3-7 7-7z"/></svg>Outline</button>
+  <button id="rWs" class="rb layer" data-sheet="sWs" data-layer="wsOn"><svg viewBox="0 0 24 24"><path d="M12 3s6 7 6 11a6 6 0 0 1-12 0c0-4 6-11 6-11z"/></svg>Wash</button>
+  <button id="rCol" class="rb" data-sheet="sCol"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="8" cy="10" r="1.3" fill="currentColor"/><circle cx="12" cy="7.5" r="1.3" fill="currentColor"/><circle cx="16" cy="10" r="1.3" fill="currentColor"/><path d="M12 21c-1.5 0-2-1-2-2s1-2 2-2h2a3 3 0 0 0 3-3"/></svg>Colours</button>
+  <div class="sep"></div>
+  <button id="rLooks" class="rb" data-sheet="sLooks"><svg viewBox="0 0 24 24"><path d="M6 3h12v18l-6-4-6 4z"/></svg>Looks</button>
+  <button id="rDisp" class="rb" data-sheet="sDisp"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>Display</button>
+  <button id="snap" class="rb" disabled><svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="4"/><path d="M4 8h3l2-3h6l2 3h3v11H4z"/></svg>Photo</button>
+  <button id="gallery" class="rb"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>Art mode</button>
+</nav>
+<section id="sEffect" class="sheet" hidden>
+  <header><h2>Effect</h2><button class="ib side" title="Move panel to other side" aria-label="Move panel to other side">⇄</button><button class="ib close" aria-label="Close">✕</button></header>
+    <div class="check"><button id="toggle" hidden aria-pressed="true"></button><input id="maskSw" type="checkbox" class="sw" checked> <span>Apply the effect</span></div>
+    <div class="row"><span class="lbl"><span>Style</span></span><select id="effect" class="chips" aria-label="Style"><option value="pixel">Pixelate</option><option value="cmyk">Colour dots</option><option value="mono">Black dots</option><option value="pop">Pop art</option></select></div>
+    <div class="row"><span class="lbl"><span>Where</span></span><select id="mode" class="chips" aria-label="Where"><option value="features">Eyes, nose, mouth</option><option value="face">Whole face</option><option value="all">Whole picture</option></select></div>
+    <label class="row"><span class="lbl"><span id="sizeLabel">Pixel size</span><span id="sizeVal" class="val">14</span></span><input id="size" type="range" min="4" max="40" value="14"></label>
+    <div class="pop" hidden><h3>Pop art black ink</h3>
+    <label class="row"><span class="lbl"><span>Black level: face</span><span id="inkVal" class="val">70</span></span><input id="inkLevel" type="range" min="0" max="200" value="70"></label>
+    <label class="row"><span class="lbl"><span>Black level: background</span><span id="inkBgVal" class="val">70</span></span><input id="inkLevelBg" type="range" min="0" max="200" value="70"></label>
+    <div class="row"><span class="lbl"><span>Face level covers</span></span><select id="inkFaceArea" class="chips" aria-label="Face level covers"><option value="face">Face only</option><option value="person">Whole person</option></select></div>
     </div>
-  </details>
-  <details id="bgPanel" class="panel">
-    <summary>Background layer settings</summary>
-    <div class="grid">
-      <label><input id="bgOn" type="checkbox" checked> Show background layer</label>
-      <label>Simplify <input id="bgBlur" type="range" min="0" max="24" value="10"></label>
-      <label>Pixel size <input id="bgPix" type="range" min="1" max="16" value="3"></label>
-      <label>Tint lightness <input id="bgTint" type="range" min="10" max="90" value="50"></label>
-      <label>Tint amount <input id="bgAmt" type="range" min="0" max="100" value="50"></label>
-      <label>Brightness <input id="bgShift" type="range" min="-50" max="50" value="0"></label>
-      <label>Cutout edge <input id="bgEdge" type="range" min="10" max="90" value="50"></label>
-      <label>Dark colour <input id="bg1" type="color" value="#1d3557"></label>
-      <label>Mid colour <input id="bg2" type="color" value="#e63946"></label>
-      <label>Light colour <input id="bg3" type="color" value="#f4c95d"></label>
-    </div>
-  </details>
-  <details id="olPanel" class="panel">
-    <summary>Outline settings</summary>
-    <div class="grid">
-      <label><input id="olOn" type="checkbox" checked> Show outlines</label>
-      <label>Where
-        <select id="olArea">
-          <option value="all">Whole picture</option>
-          <option value="person">Person only</option>
-          <option value="bg">Background only</option>
-        </select></label>
-      <label>Colour <input id="olCol" type="color" value="#111111"></label>
-      <label>Thickness <input id="olW" type="range" min="1" max="12" value="3"></label>
-      <label>Detail <input id="olDet" type="range" min="1" max="100" value="50"></label>
-      <label>Smoothing <input id="olBlur" type="range" min="0" max="8" value="0"></label>
-      <label>Ignore short bits <input id="olMin" type="range" min="0" max="200" value="20"></label>
-      <label>Opacity <input id="olOp" type="range" min="10" max="100" value="100" data-fmt="pct1"></label>
-      <label><input id="olTop" type="checkbox" checked> Above wash</label>
-    </div>
-  </details>
-  <details id="washPanel" class="panel">
-    <summary>Wash layer settings</summary>
-    <div class="grid">
-      <label><input id="wsOn" type="checkbox" checked> Show wash</label>
-      <label>Colour <input id="wsCol" type="color" value="#ff8a3d"></label>
-      <label>Strength <input id="wsAmt" type="range" min="0" max="100" value="20" data-fmt="pct1"></label>
-      <label>Blend
-        <select id="wsMode">
-          <option value="source-over">Normal</option>
-          <option value="multiply">Multiply (darkens)</option>
-          <option value="screen">Screen (lightens)</option>
-          <option value="overlay">Overlay (contrast)</option>
-          <option value="color">Colour (tints hues)</option>
-        </select></label>
-    </div>
-  </details>
-  <details id="linePanel" class="panel">
-    <summary>Raised lines settings</summary>
-    <div class="grid">
-      <label><input id="lnOn" type="checkbox" checked> Show raised lines</label>
-      <label>Follow
-        <select id="lnSrc">
-          <option value="blocks">Colour block edges</option>
-          <option value="silhouette">Person silhouette</option>
-          <option value="edges">Strong edges</option>
-        </select></label>
-      <label><input id="lnAvoid" type="checkbox" checked> Avoid outlines</label>
-      <label>Gap from outlines <input id="lnGap" type="range" min="0" max="40" value="8"></label>
-      <label>Overlap allowed <input id="lnOvl" type="range" min="0" max="100" value="50" data-fmt="pct1"></label>
-      <label>Simplify <input id="lnBlur" type="range" min="0" max="16" value="6"></label>
-      <label>Amount <input id="lnAmt" type="range" min="1" max="50" value="10" data-fmt="pct"></label>
-      <label>Ignore short bits <input id="lnMin" type="range" min="0" max="400" value="120"></label>
-      <label>Straighten <input id="lnStr" type="range" min="0" max="12" value="4"></label>
-      <label>Thickness <input id="lnW" type="range" min="0.4" max="6" step="0.1" value="2"></label>
-      <label>Bevel <input id="lnBev" type="range" min="1" max="12" value="4"></label>
-      <label>Height <input id="lnH" type="range" min="0" max="100" value="75"></label>
-      <label>Shadow distance <input id="lnSd" type="range" min="0" max="40" value="10"></label>
-      <label>Shadow softness <input id="lnSb" type="range" min="0" max="30" value="2"></label>
-      <label>Shadow darkness <input id="lnSa" type="range" min="0" max="100" value="65"></label>
-    </div>
-  </details>
-  <details id="looksPanel" class="panel">
-    <summary>Saved looks</summary>
-    <div class="grid">
-      <label>Look <select id="looks"><option value="">(choose a saved look)</option></select></label>
-      <button id="lookSave">Save current as…</button>
-      <button id="lookDel">Delete look</button>
-      <button id="lookReset">Reset to defaults</button>
-    </div>
-  </details>
-  <details id="colourPanel" class="panel">
-    <summary>Colours</summary>
-    <div class="grid">
-      <label>Palette
-        <select id="palette">
-          <option value="classic">Classic print</option>
-          <option value="comic">Comic pop</option>
-          <option value="neon">Neon</option>
-          <option value="news">Newspaper</option>
-          <option value="blueprint">Blueprint</option>
-          <option value="custom">Custom</option>
-        </select></label>
-      <label title="Dot ink 1">Ink 1 <input id="colC" type="color" class="pal" value="#00a0e1"></label>
-      <label title="Dot ink 2">Ink 2 <input id="colM" type="color" class="pal" value="#e6007d"></label>
-      <label title="Dot ink 3">Ink 3 <input id="colY" type="color" class="pal" value="#ffe100"></label>
-      <label title="Dot ink 4 (darks, or lights on dark paper)">Ink 4 <input id="colK" type="color" class="pal" value="#1e1c1e"></label>
-      <label>Paper <input id="colPaper" type="color" class="pal" value="#f4efe2"></label>
-      <label>Black ink layer <input id="colInk" type="color" class="pal" value="#121014"></label>
-      <label>Raised lines <input id="lnCol" type="color" class="pal" value="#ffffff"></label>
-    </div>
-  </details>
+</section>
+<section id="sBg" class="sheet" hidden>
+  <header><h2>Backdrop</h2><input id="bgOn" type="checkbox" class="sw" checked aria-label="Show Backdrop"><button class="ib side" title="Move panel to other side" aria-label="Move panel to other side">⇄</button><button class="ib close" aria-label="Close">✕</button></header>
+    <label class="row"><span class="lbl"><span>Simplify</span><span class="val"></span></span><input id="bgBlur" type="range" min="0" max="24" value="10"></label>
+    <label class="row"><span class="lbl"><span>Pixel size</span><span class="val"></span></span><input id="bgPix" type="range" min="1" max="16" value="3"></label>
+    <label class="row"><span class="lbl"><span>Tint lightness</span><span class="val"></span></span><input id="bgTint" type="range" min="10" max="90" value="50"></label>
+    <label class="row"><span class="lbl"><span>Tint amount</span><span class="val"></span></span><input id="bgAmt" type="range" min="0" max="100" value="50"></label>
+    <label class="row"><span class="lbl"><span>Brightness</span><span class="val"></span></span><input id="bgShift" type="range" min="-50" max="50" value="0"></label>
+    <label class="row"><span class="lbl"><span>Cutout edge</span><span class="val"></span></span><input id="bgEdge" type="range" min="10" max="90" value="50"></label>
+    <div class="colours"><label>Dark<input id="bg1" type="color" value="#1d3557"></label><label>Mid<input id="bg2" type="color" value="#e63946"></label><label>Light<input id="bg3" type="color" value="#f4c95d"></label></div>
+</section>
+<section id="sLn" class="sheet" hidden>
+  <header><h2>Raised lines</h2><input id="lnOn" type="checkbox" class="sw" checked aria-label="Show Raised lines"><button class="ib side" title="Move panel to other side" aria-label="Move panel to other side">⇄</button><button class="ib close" aria-label="Close">✕</button></header>
+    <div class="row"><span class="lbl"><span>Follow</span></span><select id="lnSrc" class="chips" aria-label="Follow"><option value="blocks">Colour blocks</option><option value="silhouette">Silhouette</option><option value="edges">Strong edges</option></select></div>
+    <h3>Shape</h3>
+    <label class="row"><span class="lbl"><span>Amount</span><span class="val"></span></span><input id="lnAmt" type="range" min="1" max="50" value="10" data-fmt="pct"></label>
+    <label class="row"><span class="lbl"><span>Ignore short bits</span><span class="val"></span></span><input id="lnMin" type="range" min="0" max="400" value="120"></label>
+    <label class="row"><span class="lbl"><span>Simplify</span><span class="val"></span></span><input id="lnBlur" type="range" min="0" max="16" value="6"></label>
+    <label class="row"><span class="lbl"><span>Straighten</span><span class="val"></span></span><input id="lnStr" type="range" min="0" max="12" value="4"></label>
+    <label class="row"><span class="lbl"><span>Thickness</span><span class="val"></span></span><input id="lnW" type="range" min="0.4" max="6" value="2" step="0.1"></label>
+    <h3>Height &amp; shadow</h3>
+    <label class="row"><span class="lbl"><span>Bevel</span><span class="val"></span></span><input id="lnBev" type="range" min="1" max="12" value="4"></label>
+    <label class="row"><span class="lbl"><span>Height</span><span class="val"></span></span><input id="lnH" type="range" min="0" max="100" value="75"></label>
+    <label class="row"><span class="lbl"><span>Shadow distance</span><span class="val"></span></span><input id="lnSd" type="range" min="0" max="40" value="10"></label>
+    <label class="row"><span class="lbl"><span>Shadow softness</span><span class="val"></span></span><input id="lnSb" type="range" min="0" max="30" value="2"></label>
+    <label class="row"><span class="lbl"><span>Shadow darkness</span><span class="val"></span></span><input id="lnSa" type="range" min="0" max="100" value="65"></label>
+    <h3>Keep away from outlines</h3>
+    <label class="check"><input id="lnAvoid" type="checkbox" class="sw" checked> <span>Avoid outlines</span></label>
+    <label class="row"><span class="lbl"><span>Gap from outlines</span><span class="val"></span></span><input id="lnGap" type="range" min="0" max="40" value="8"></label>
+    <label class="row"><span class="lbl"><span>Overlap allowed</span><span class="val"></span></span><input id="lnOvl" type="range" min="0" max="100" value="50" data-fmt="pct1"></label>
+</section>
+<section id="sOl" class="sheet" hidden>
+  <header><h2>Outlines</h2><input id="olOn" type="checkbox" class="sw" checked aria-label="Show Outlines"><button class="ib side" title="Move panel to other side" aria-label="Move panel to other side">⇄</button><button class="ib close" aria-label="Close">✕</button></header>
+    <div class="row"><span class="lbl"><span>Where</span></span><select id="olArea" class="chips" aria-label="Where"><option value="all">Everywhere</option><option value="person">Person</option><option value="bg">Background</option></select></div>
+    <div class="colours"><label>Colour<input id="olCol" type="color" value="#111111"></label></div>
+    <label class="row"><span class="lbl"><span>Thickness</span><span class="val"></span></span><input id="olW" type="range" min="1" max="12" value="3"></label>
+    <label class="row"><span class="lbl"><span>Detail</span><span class="val"></span></span><input id="olDet" type="range" min="1" max="100" value="50"></label>
+    <label class="row"><span class="lbl"><span>Smoothing</span><span class="val"></span></span><input id="olBlur" type="range" min="0" max="8" value="0"></label>
+    <label class="row"><span class="lbl"><span>Ignore short bits</span><span class="val"></span></span><input id="olMin" type="range" min="0" max="200" value="20"></label>
+    <label class="row"><span class="lbl"><span>Opacity</span><span class="val"></span></span><input id="olOp" type="range" min="10" max="100" value="100" data-fmt="pct1"></label>
+    <label class="check"><input id="olTop" type="checkbox" class="sw" checked> <span>Draw above the wash</span></label>
+</section>
+<section id="sWs" class="sheet" hidden>
+  <header><h2>Wash</h2><input id="wsOn" type="checkbox" class="sw" checked aria-label="Show Wash"><button class="ib side" title="Move panel to other side" aria-label="Move panel to other side">⇄</button><button class="ib close" aria-label="Close">✕</button></header>
+    <div class="colours"><label>Colour<input id="wsCol" type="color" value="#ff8a3d"></label></div>
+    <label class="row"><span class="lbl"><span>Strength</span><span class="val"></span></span><input id="wsAmt" type="range" min="0" max="100" value="20" data-fmt="pct1"></label>
+    <div class="row"><span class="lbl"><span>Blend</span></span><select id="wsMode" class="chips" aria-label="Blend"><option value="source-over">Normal</option><option value="multiply">Darken</option><option value="screen">Lighten</option><option value="overlay">Contrast</option><option value="color">Tint hues</option></select></div>
+</section>
+<section id="sCol" class="sheet" hidden>
+  <header><h2>Colours</h2><button class="ib side" title="Move panel to other side" aria-label="Move panel to other side">⇄</button><button class="ib close" aria-label="Close">✕</button></header>
+    <div class="row"><span class="lbl"><span>Palette</span></span><select id="palette" class="chips" aria-label="Palette"><option value="classic">Classic</option><option value="comic">Comic</option><option value="neon">Neon</option><option value="news">Newspaper</option><option value="blueprint">Blueprint</option><option value="custom">Custom</option></select></div>
+    <h3>Dot inks</h3>
+    <div class="colours"><label>Ink 1<input id="colC" type="color" class="pal" value="#00a0e1"></label><label>Ink 2<input id="colM" type="color" class="pal" value="#e6007d"></label><label>Ink 3<input id="colY" type="color" class="pal" value="#ffe100"></label><label>Ink 4<input id="colK" type="color" class="pal" value="#1e1c1e"></label></div>
+    <h3>Other</h3>
+    <div class="colours"><label>Paper<input id="colPaper" type="color" class="pal" value="#f4efe2"></label><label>Black ink<input id="colInk" type="color" class="pal" value="#121014"></label><label>Raised lines<input id="lnCol" type="color" class="pal" value="#ffffff"></label></div>
+</section>
+<section id="sLooks" class="sheet" hidden>
+  <header><h2>Saved looks</h2><button class="ib side" title="Move panel to other side" aria-label="Move panel to other side">⇄</button><button class="ib close" aria-label="Close">✕</button></header>
+    <div class="row"><select id="looks"><option value="">(choose a saved look)</option></select></div>
+    <div class="btns"><button id="lookSave">Save current as…</button><button id="lookDel">Delete look</button><button id="lookReset">Reset to defaults</button></div>
+</section>
+<section id="sDisp" class="sheet" hidden>
+  <header><h2>Display & wall mode</h2><button class="ib side" title="Move panel to other side" aria-label="Move panel to other side">⇄</button><button class="ib close" aria-label="Close">✕</button></header>
+    <div class="row"><span class="lbl"><span>Picture</span></span><select id="dispFit" class="chips" aria-label="Picture"><option value="fill">Fill screen</option><option value="fit">Show all</option></select></div>
+    <label class="check"><input id="dispAuto" type="checkbox" class="sw" checked> <span>Start camera automatically</span></label>
+    <label class="check"><input id="dispGal" type="checkbox" class="sw"> <span>Open in art mode</span></label>
+    <label class="check"><input id="dispWake" type="checkbox" class="sw" checked> <span>Keep screen on</span></label>
+    <label class="check"><input id="dispIdle" type="checkbox" class="sw" checked> <span>Fade buttons when not in use</span></label>
+    <p style="font-size:13px;opacity:.75;line-height:1.4">Art mode hides all buttons and goes full screen. Tap the picture to get the buttons back.</p>
+</section>
 </div>
-
 <script type="module">
 import { FaceLandmarker, ImageSegmenter, FilesetResolver } from
   "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
@@ -826,8 +834,9 @@ document.querySelectorAll("input.pal").forEach(el =>
   el.addEventListener("input", () => $("palette").value = "custom"));
 
 // Show each line-panel slider's value next to it.
-document.querySelectorAll("#linePanel input[type=range], #bgPanel input[type=range], #washPanel input[type=range], #olPanel input[type=range]").forEach(r => {
-  const v = document.createElement("span"); v.className = "val"; r.after(v);
+document.querySelectorAll("#ui input[type=range]").forEach(r => {
+  const v = r.closest(".row")?.querySelector(".val");
+  if (!v || v.id) return;   // size and black levels update their own
   const show = () => v.textContent = r.dataset.fmt === "pct" ? (r.value / 10) + "%" : r.dataset.fmt === "pct1" ? r.value + "%" : r.value;
   r.addEventListener("input", show); show();
 });
@@ -1104,23 +1113,20 @@ $("inkLevel").oninput = () => $("inkVal").textContent = $("inkLevel").value;
 $("inkLevelBg").oninput = () => $("inkBgVal").textContent = $("inkLevelBg").value;
 $("size").oninput = updateSizeLabel;
 
+// Rail buttons show a green dot while their layer is on.
 function syncOlBtn() {
-  const on = $("olOn").checked;
-  $("olBtn").setAttribute("aria-pressed", on);
-  $("olBtn").textContent = on ? "Outlines on" : "Outlines off";
+  document.querySelectorAll(".rb[data-layer]").forEach(b =>
+    b.classList.toggle("off", !$(b.dataset.layer).checked));
 }
-$("olBtn").onclick = () => {
-  $("olOn").checked = !$("olOn").checked;
-  syncOlBtn();
-  $("olOn").dispatchEvent(new Event("change", { bubbles: true }));   // saves settings
-};
-$("olOn").addEventListener("change", syncOlBtn);
+document.querySelectorAll(".rb[data-layer]").forEach(b =>
+  $(b.dataset.layer).addEventListener("change", syncOlBtn));
 
 $("toggle").onclick = () => {
   maskOn = !maskOn;
   $("toggle").setAttribute("aria-pressed", maskOn);
-  $("toggle").textContent = maskOn ? "Mask on" : "Mask off";
+  $("maskSw").checked = maskOn;
 };
+$("maskSw").onchange = () => { if ($("maskSw").checked !== maskOn) $("toggle").click(); };
 
 $("snap").onclick = () => {
   // Save what's on screen, mirrored the same way for the front camera.
@@ -1138,11 +1144,70 @@ $("snap").onclick = () => {
   }, "image/png");
 };
 
+// ---- Floating controls -------------------------------------------------------
+// Each <select class="chips"> is shown as a row of tap-able chips.
+function refreshChips() {
+  document.querySelectorAll("select.chips").forEach(sel =>
+    sel.nextElementSibling.querySelectorAll("button").forEach(b =>
+      b.setAttribute("aria-pressed", b.dataset.v === sel.value)));
+}
+document.querySelectorAll("select.chips").forEach(sel => {
+  const box = document.createElement("div"); box.className = "chips";
+  for (const o of sel.options) {
+    const b = document.createElement("button"); b.type = "button";
+    b.textContent = o.textContent; b.dataset.v = o.value;
+    b.onclick = () => { sel.value = o.value; sel.dispatchEvent(new Event("change", { bubbles: true })); };
+    box.append(b);
+  }
+  sel.hidden = true; sel.after(box);
+});
+$("ui").addEventListener("change", refreshChips);
+$("ui").addEventListener("input", refreshChips);
+
+// Rail buttons open one settings sheet at a time; tap again (or ✕) to close.
+function openSheet(id) {
+  document.querySelectorAll(".sheet").forEach(sh => sh.hidden = sh.id !== id);
+  document.querySelectorAll(".rb[data-sheet]").forEach(b => b.classList.toggle("open", b.dataset.sheet === id));
+}
+document.querySelectorAll(".rb[data-sheet]").forEach(b => b.onclick = () =>
+  openSheet(b.classList.contains("open") ? null : b.dataset.sheet));
+document.querySelectorAll(".sheet .close").forEach(b => b.onclick = () => openSheet(null));
+// ⇄ moves the sheet (and the rail) to the other side so it doesn't cover the face.
+document.body.classList.toggle("swap", localStorage.getItem("fpc-side") === "1");
+document.querySelectorAll(".sheet .side").forEach(b => b.onclick = () => {
+  const on = document.body.classList.toggle("swap");
+  localStorage.setItem("fpc-side", on ? "1" : "0");
+});
+// While dragging a slider, the rest of the sheet turns see-through.
+let activeRow = null;
+document.addEventListener("pointerdown", e => {
+  if (!e.target.matches?.(".sheet input[type=range]")) return;
+  activeRow = e.target.closest(".row"); activeRow.classList.add("active");
+  document.body.classList.add("adjusting");
+});
+const endAdjust = () => {
+  if (!activeRow) return;
+  activeRow.classList.remove("active");
+  activeRow = null; document.body.classList.remove("adjusting");
+};
+addEventListener("pointerup", endAdjust); addEventListener("pointercancel", endAdjust);
+// Buttons fade when untouched for a while (if no sheet is open); any touch brings them back.
+let idleTimer = null;
+function wake() {
+  document.body.classList.remove("idle"); clearTimeout(idleTimer);
+  idleTimer = setTimeout(() => {
+    if ($("dispIdle").checked && !document.querySelector(".sheet:not([hidden])")) document.body.classList.add("idle");
+  }, 6000);
+}
+addEventListener("pointerdown", wake, true); wake();
+// Tapping the picture closes an open sheet.
+$("stage").addEventListener("click", () => openSheet(null));
+
 // ---- Saving settings ---------------------------------------------------------
 // Every control in the bar is saved in this browser automatically and restored
 // next time; named looks are kept alongside.
-const controls = [...document.querySelectorAll("#bar input, #bar select")]
-  .filter(el => el.id && el.id !== "looks");
+const controls = [...document.querySelectorAll("#ui input, #ui select")]
+  .filter(el => el.id && el.id !== "looks" && el.id !== "maskSw");
 const getSettings = () => {
   const st = { _maskOn: maskOn };
   for (const el of controls) st[el.id] = el.type === "checkbox" ? el.checked : el.value;
@@ -1156,14 +1221,16 @@ function applySettings(st) {
   }
   if ("_maskOn" in st && st._maskOn !== maskOn) $("toggle").click();
   // refresh the labels and which controls are shown
-  document.querySelectorAll("#bar input[type=range]").forEach(r => r.dispatchEvent(new Event("input")));
+  document.querySelectorAll("#ui input[type=range]").forEach(r => r.dispatchEvent(new Event("input")));
   updateSizeLabel();
   document.querySelectorAll(".pop").forEach(el => el.hidden = $("effect").value !== "pop");
   syncOlBtn();
+  refreshChips();
+  applyFit();
 }
 const saveNow = () => { try { localStorage.setItem("fpc-settings", JSON.stringify(getSettings())); } catch {} };
-$("bar").addEventListener("input", saveNow);
-$("bar").addEventListener("change", saveNow);
+$("ui").addEventListener("input", saveNow);
+$("ui").addEventListener("change", saveNow);
 $("toggle").addEventListener("click", saveNow);
 
 const loadLooks = () => { try { return JSON.parse(localStorage.getItem("fpc-looks")) || {}; } catch { return {}; } };
@@ -1194,6 +1261,7 @@ $("lookDel").onclick = () => {
 $("lookReset").onclick = () => { applySettings(DEFAULTS); saveNow(); refreshLooks(); };
 
 refreshLooks();
+applyFit();
 try {
   const st = JSON.parse(localStorage.getItem("fpc-settings"));
   if (st) applySettings(st);
@@ -1247,7 +1315,7 @@ function exitGallery() {
   $("galleryHint").classList.add("hide");
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
 }
-$("gallery").onclick = () => enterGallery(true);
+$("gallery").onclick = () => { openSheet(null); enterGallery(true); };
 $("ghShow").onclick = e => { e.stopPropagation(); exitGallery(); };
 $("ghFull").onclick = e => { e.stopPropagation(); goFullscreen(); hideHintSoon(); };
 function hideHintSoon() {
