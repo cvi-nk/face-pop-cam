@@ -136,6 +136,7 @@
   <button id="rHsv" class="rb layer" data-sheet="sHsv" data-layer="hsvOn"><svg viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>Adjust</button>
   <button id="rBg" class="rb layer" data-sheet="sBg" data-layer="bgOn"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 15l5-5 4 4 3-3 6 6"/></svg>Backdrop</button>
   <button id="rLn" class="rb layer" data-sheet="sLn" data-layer="lnOn"><svg viewBox="0 0 24 24"><path d="M3 17l6-8 4 5 3-4 5 7"/><path d="M3 20l6-8 4 5 3-4 5 7" opacity=".45"/></svg>Raised</button>
+  <button id="rHr" class="rb layer" data-sheet="sHr" data-layer="hrOn"><svg viewBox="0 0 24 24"><path d="M6 21c-1-6 0-12 6-16 6 4 7 10 6 16"/><path d="M9 20c0-5 1-9 3-12M15 20c0-5-1-9-3-12"/></svg>Hair</button>
   <button id="rOl" class="rb layer" data-sheet="sOl" data-layer="olOn"><svg viewBox="0 0 24 24"><path d="M12 3c4 0 7 3 7 7 0 5-4 8-7 11-3-3-7-6-7-11 0-4 3-7 7-7z"/></svg>Outline</button>
   <button id="rWs" class="rb layer" data-sheet="sWs" data-layer="wsOn"><svg viewBox="0 0 24 24"><path d="M12 3s6 7 6 11a6 6 0 0 1-12 0c0-4 6-11 6-11z"/></svg>Wash</button>
   <button id="rCol" class="rb" data-sheet="sCol"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="8" cy="10" r="1.3" fill="currentColor"/><circle cx="12" cy="7.5" r="1.3" fill="currentColor"/><circle cx="16" cy="10" r="1.3" fill="currentColor"/><path d="M12 21c-1.5 0-2-1-2-2s1-2 2-2h2a3 3 0 0 0 3-3"/></svg>Colours</button>
@@ -158,12 +159,13 @@
     </div>
 </section>
 <section id="sHsv" class="sheet" hidden>
-  <header><h2>Colour adjust</h2><input id="hsvOn" type="checkbox" class="sw" aria-label="Show Colour adjust"><button class="ib side" title="Move panel to other side" aria-label="Move panel to other side">⇄</button><button class="ib close" aria-label="Close">✕</button></header>
+  <header><h2>Adjust</h2><input id="hsvOn" type="checkbox" class="sw" aria-label="Show Colour adjust"><button class="ib side" title="Move panel to other side" aria-label="Move panel to other side">⇄</button><button class="ib close" aria-label="Close">✕</button></header>
     <p style="font-size:13px;opacity:.75;line-height:1.4;margin:0 0 4px">Changes the camera colours before every other layer is made. Outlines and face finding use the untouched camera.</p>
     <label class="row"><span class="lbl"><span>Hue shift</span><span class="val"></span></span><input id="hsvH" type="range" min="-180" max="180" value="0" data-fmt="deg"></label>
     <label class="row"><span class="lbl"><span>Saturation</span><span class="val"></span></span><input id="hsvS" type="range" min="0" max="300" value="100" data-fmt="pct1"></label>
     <label class="row"><span class="lbl"><span>Brightness (value)</span><span class="val"></span></span><input id="hsvV" type="range" min="30" max="200" value="100" data-fmt="pct1"></label>
     <label class="row"><span class="lbl"><span>Contrast</span><span class="val"></span></span><input id="hsvC" type="range" min="30" max="250" value="100" data-fmt="pct1"></label>
+    <label class="row"><span class="lbl"><span>Background blur</span><span class="val"></span></span><input id="hsvBlur" type="range" min="0" max="40" value="0"></label>
     <div class="btns"><button id="hsvReset" type="button">Reset these</button></div>
 </section>
 <section id="sBg" class="sheet" hidden>
@@ -198,6 +200,18 @@
     <label class="check"><input id="lnAvoid" type="checkbox" class="sw" checked> <span>Avoid outlines</span></label>
     <label class="row"><span class="lbl"><span>Gap from outlines</span><span class="val"></span></span><input id="lnGap" type="range" min="0" max="40" value="8"></label>
     <label class="row"><span class="lbl"><span>Overlap allowed</span><span class="val"></span></span><input id="lnOvl" type="range" min="0" max="100" value="50" data-fmt="pct1"></label>
+</section>
+<section id="sHr" class="sheet" hidden>
+  <header><h2>Hair</h2><input id="hrOn" type="checkbox" class="sw" aria-label="Show Hair"><button class="ib side" title="Move panel to other side" aria-label="Move panel to other side">⇄</button><button class="ib close" aria-label="Close">✕</button></header>
+    <p style="font-size:13px;opacity:.75;line-height:1.4;margin:0 0 4px">Turns the hair into an embossed relief. The hair finder loads the first time you switch this on.</p>
+    <div class="row"><span class="lbl"><span>Where</span></span><select id="hrArea" class="chips" aria-label="Where"><option value="hair">Hair</option><option value="person">Whole person</option><option value="all">Everywhere</option></select></div>
+    <div class="colours"><label>Shadow<input id="hrC1" type="color" value="#000000"></label><label>Tint<input id="hrC2" type="color" value="#3ec6d8"></label><label>Light<input id="hrC3" type="color" value="#eef2f2"></label></div>
+    <label class="row"><span class="lbl"><span>Depth</span><span class="val"></span></span><input id="hrDepth" type="range" min="0" max="100" value="60"></label>
+    <label class="row"><span class="lbl"><span>Texture smoothing</span><span class="val"></span></span><input id="hrBlur" type="range" min="0" max="6" value="0" step="0.5"></label>
+    <label class="row"><span class="lbl"><span>Darks to shadow</span><span class="val"></span></span><input id="hrDark" type="range" min="0" max="100" value="30" data-fmt="pct1"></label>
+    <label class="row"><span class="lbl"><span>Tint amount</span><span class="val"></span></span><input id="hrTint" type="range" min="0" max="100" value="70" data-fmt="pct1"></label>
+    <label class="row"><span class="lbl"><span>Raised edge</span><span class="val"></span></span><input id="hrRim" type="range" min="0" max="10" value="5"></label>
+    <label class="row"><span class="lbl"><span>Opacity</span><span class="val"></span></span><input id="hrOp" type="range" min="10" max="100" value="100" data-fmt="pct1"></label>
 </section>
 <section id="sOl" class="sheet" hidden>
   <header><h2>Outlines</h2><input id="olOn" type="checkbox" class="sw" checked aria-label="Show Outlines"><button class="ib side" title="Move panel to other side" aria-label="Move panel to other side">⇄</button><button class="ib close" aria-label="Close">✕</button></header>
@@ -246,6 +260,7 @@ import { FaceLandmarker, ImageSegmenter, FilesetResolver } from
   "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
 
 const WASM = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm";
+const HAIR_MODEL = "https://storage.googleapis.com/mediapipe-models/image_segmenter/hair_segmenter/float32/latest/hair_segmenter.tflite";
 const SEG_MODEL = "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite";
 const MODEL = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task";
 
@@ -994,7 +1009,19 @@ function updatePersonMask(now) {
     if (!personMask || personMask.data.length !== data.length)
       personMask = { data: new Float32Array(data.length), w: m.width, h: m.height };
     personMask.data.set(data);
+    personMask.cv = null;   // alpha canvas rebuilt on demand
   });
+}
+// A mask {data, w, h} as a small canvas whose alpha is the confidence, so it can
+// be scaled up smoothly with drawImage.
+function maskCanvas(mk) {
+  if (mk.cv) return mk.cv;
+  const c = mk.cvEl || (mk.cvEl = document.createElement("canvas"));
+  c.width = mk.w; c.height = mk.h;
+  const cx = c.getContext("2d"), img = cx.createImageData(mk.w, mk.h), o = img.data, d = mk.data;
+  for (let i = 0, j = 3; i < d.length; i++, j += 4) o[j] = d[i] * 255;
+  cx.putImageData(img, 0, 0);
+  return mk.cv = c;
 }
 
 function backgroundLayer() {
@@ -1283,6 +1310,113 @@ function drawOutlines() {
   ctx.restore();
 }
 
+// ---- Hair layer: embossed relief ---------------------------------------------------
+// The hair's own light/dark detail becomes a height map lit from the top-left
+// (like a carved or plaster relief). Dark parts drop to the shadow colour,
+// mid tones take the tint, raised strands catch the light colour.
+let hairSeg = null, hairLoading = false, hairMask = null, hairLast = -1e9;
+const hrCv = document.createElement("canvas"), hrCtx = hrCv.getContext("2d", { willReadFrequently: true });
+const hrMk = document.createElement("canvas"), hrMkCtx = hrMk.getContext("2d", { willReadFrequently: true });
+const hrOut = document.createElement("canvas"), hrOctx = hrOut.getContext("2d");
+let hb = { n: 0 };
+async function loadHair() {
+  hairLoading = true;
+  try {
+    const files = await FilesetResolver.forVisionTasks(WASM);
+    hairSeg = await ImageSegmenter.createFromOptions(files, {
+      baseOptions: { modelAssetPath: HAIR_MODEL, delegate: "CPU" },
+      runningMode: "VIDEO", outputConfidenceMasks: true, outputCategoryMask: false,
+    });
+  } catch (e) { console.warn("Hair finder unavailable", e); hairLoading = "failed"; }
+}
+function hairLayer(now) {
+  const area = $("hrArea").value;
+  let mk = null;
+  if (area === "hair") {
+    if (!hairSeg) { if (!hairLoading) loadHair(); return; }
+    if (now - hairLast > 120) {          // hair moves slowly: ~8 updates a second is plenty
+      hairLast = now;
+      hairSeg.segmentForVideo(video, now, res => {
+        const ms = res.confidenceMasks; if (!ms || !ms.length) return;
+        const m = ms[ms.length - 1], data = m.getAsFloat32Array();
+        if (!hairMask || hairMask.data.length !== data.length)
+          hairMask = { data: new Float32Array(data.length), w: m.width, h: m.height };
+        hairMask.data.set(data); hairMask.cv = null;
+      });
+    }
+    mk = hairMask; if (!mk) return;
+  } else if (area === "person") { mk = personMask; if (!mk) return; }
+
+  const W = out.width, H = out.height, sc = Math.min(1, 960 / Math.max(W, H));
+  const w = Math.round(W * sc), h = Math.round(H * sc), n = w * h;
+  if (hb.n !== n) hb = { n, L: new Float32Array(n), A: new Float32Array(n), img: new ImageData(w, h) };
+  const { L, A, img } = hb, o = img.data;
+  // picture
+  hrCv.width = w; hrCv.height = h;
+  const tb = +$("hrBlur").value;
+  hrCtx.filter = tb ? `blur(${tb * sc}px)` : "none";
+  hrCtx.drawImage(camSrc, 0, 0, w, h);
+  hrCtx.filter = "none";
+  const d = hrCtx.getImageData(0, 0, w, h).data;
+  for (let i = 0, j = 0; i < n; i++, j += 4) L[i] = (0.299 * d[j] + 0.587 * d[j + 1] + 0.114 * d[j + 2]) / 255;
+  // mask, scaled up smoothly (and a blurred copy for the raised edge)
+  const rim = +$("hrRim").value;
+  if (mk) {
+    hrMk.width = w; hrMk.height = h;
+    hrMkCtx.imageSmoothingEnabled = true;
+    hrMkCtx.filter = "blur(1px)";
+    hrMkCtx.drawImage(maskCanvas(mk), 0, 0, w, h);
+    hrMkCtx.filter = "none";
+    const md = hrMkCtx.getImageData(0, 0, w, h).data;
+    for (let i = 0; i < n; i++) A[i] = md[i * 4 + 3] / 255;
+  } else A.fill(1);
+  // the edge bevel uses a softened mask as extra height
+  let R = null;
+  if (mk && rim) {
+    hrMkCtx.clearRect(0, 0, w, h);
+    hrMkCtx.filter = `blur(${(rim * 1.5 * w / 960).toFixed(1)}px)`;
+    hrMkCtx.drawImage(maskCanvas(mk), 0, 0, w, h);
+    hrMkCtx.filter = "none";
+    const md = hrMkCtx.getImageData(0, 0, w, h).data;
+    R = hb.R && hb.R.length === n ? hb.R : (hb.R = new Float32Array(n));
+    for (let i = 0; i < n; i++) R[i] = md[i * 4 + 3] / 255 * rim * 0.12;
+  }
+  const depth = +$("hrDepth").value / 100 * 12, dark = +$("hrDark").value / 100 * 0.6;
+  const tint = +$("hrTint").value / 100, op = +$("hrOp").value / 100;
+  const c1 = hexRGB($("hrC1").value), c2 = hexRGB($("hrC2").value), c3 = hexRGB($("hrC3").value);
+  const fx = out.classList.contains("mirror") ? -1 : 1;     // light stays top-left on screen
+  const sm = (a, b, t) => { t = (t - a) / (b - a); t = t < 0 ? 0 : t > 1 ? 1 : t; return t * t * (3 - 2 * t); };
+  const st = 2;     // compare 2px apart: a bolder, grittier carving
+  const mid = 0.4;  // where the tint sits on the shadow -> light ramp
+  for (let y = st; y < h - st; y++) for (let x = st; x < w - st; x++) {
+    const i = y * w + x, j = i * 4, a = A[i];
+    if (a < 0.02) { o[j + 3] = 0; continue; }
+    // height = brightness (+ raised edge); light from the top-left
+    const hl = fx > 0 ? i - st * (w + 1) : i - st * (w - 1), hr = fx > 0 ? i + st * (w + 1) : i + st * (w - 1);
+    let g = L[hl] - L[hr];
+    if (R) g += R[hl] - R[hr];
+    let e = 0.62 + g * depth;                // relief shade, 0.62 = flat (light grey)
+    e = e < 0 ? 0 : e > 1 ? 1 : e;
+    // colour: shade runs shadow -> tint -> light; the tint amount mixes in
+    // the relief's mid tones, very dark picture areas fall to shadow
+    let r, gg, b;
+    const t = e;
+    if (t < mid) { const k = t / mid; r = c1[0] + (c2[0] - c1[0]) * k; gg = c1[1] + (c2[1] - c1[1]) * k; b = c1[2] + (c2[2] - c1[2]) * k; }
+    else { const k = (t - mid) / (1 - mid); r = c2[0] + (c3[0] - c2[0]) * k; gg = c2[1] + (c3[1] - c2[1]) * k; b = c2[2] + (c3[2] - c2[2]) * k; }
+    // less tint: pull the mid tones toward a neutral grey relief
+    const grey = c1[0] + (c3[0] - c1[0]) * t, greyG = c1[1] + (c3[1] - c1[1]) * t, greyB = c1[2] + (c3[2] - c1[2]) * t;
+    r = grey + (r - grey) * tint; gg = greyG + (gg - greyG) * tint; b = greyB + (b - greyB) * tint;
+    const sh = 1 - sm(dark - 0.08, dark + 0.08, L[i]);   // dark areas -> shadow colour
+    r += (c1[0] - r) * sh; gg += (c1[1] - gg) * sh; b += (c1[2] - b) * sh;
+    o[j] = r; o[j + 1] = gg; o[j + 2] = b; o[j + 3] = a * op * 255;
+  }
+  hrOut.width = w; hrOut.height = h;
+  hrOctx.putImageData(img, 0, 0);
+  ctx.save(); ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(hrOut, 0, 0, W, H);
+  ctx.restore();
+}
+
 // ---- Wash layer: a translucent sheet of colour over everything -------------------
 function washLayer() {
   const a = +$("wsAmt").value / 100;
@@ -1305,13 +1439,30 @@ function frame() {
 // outlines still read the raw camera.
 const srcCv = document.createElement("canvas"), srcCtx = srcCv.getContext("2d");
 let camSrc = video;
+const fgCv = document.createElement("canvas"), fgCtx = fgCv.getContext("2d");
 function updateSource() {
   const h = +$("hsvH").value, sat = +$("hsvS").value, v = +$("hsvV").value, c = +$("hsvC").value;
-  if (!$("hsvOn").checked || (!h && sat === 100 && v === 100 && c === 100)) { camSrc = video; return; }
-  if (srcCv.width !== out.width || srcCv.height !== out.height) { srcCv.width = out.width; srcCv.height = out.height; }
-  srcCtx.filter = `hue-rotate(${h}deg) saturate(${sat}%) brightness(${v}%) contrast(${c}%)`;
-  srcCtx.drawImage(video, 0, 0, out.width, out.height);
+  const on = $("hsvOn").checked, W = out.width, H = out.height;
+  const blur = on && personMask ? +$("hsvBlur").value * W / 1280 : 0;
+  if (!on || (!h && sat === 100 && v === 100 && c === 100 && !blur)) { camSrc = video; return; }
+  if (srcCv.width !== W || srcCv.height !== H) { srcCv.width = W; srcCv.height = H; }
+  const col = `hue-rotate(${h}deg) saturate(${sat}%) brightness(${v}%) contrast(${c}%)`;
+  // Background blur: draw the whole picture blurred, then the sharp person on top.
+  srcCtx.filter = blur ? `${col} blur(${blur.toFixed(1)}px)` : col;
+  srcCtx.drawImage(video, 0, 0, W, H);
   srcCtx.filter = "none";
+  if (blur) {
+    if (fgCv.width !== W || fgCv.height !== H) { fgCv.width = W; fgCv.height = H; }
+    fgCtx.clearRect(0, 0, W, H);
+    fgCtx.imageSmoothingEnabled = true;
+    fgCtx.filter = "blur(2px)";                       // soft cut-out edge
+    fgCtx.drawImage(maskCanvas(personMask), 0, 0, W, H);
+    fgCtx.filter = col;
+    fgCtx.globalCompositeOperation = "source-in";
+    fgCtx.drawImage(video, 0, 0, W, H);
+    fgCtx.globalCompositeOperation = "source-over"; fgCtx.filter = "none";
+    srcCtx.drawImage(fgCv, 0, 0);
+  }
   camSrc = srcCv;
 }
 function drawFrame() {
@@ -1336,11 +1487,14 @@ function drawFrame() {
                           : maskFace(pts, FEATURES, block, 0.25, 0.35);
       }
       const ol = $("olOn").checked, olTop = $("olTop").checked, ln = $("lnOn").checked;
-      const needMask = $("bgOn").checked || (ol && $("olArea").value !== "all") ||
+      const hr = $("hrOn").checked;
+      const needMask = $("bgOn").checked || ($("hsvOn").checked && +$("hsvBlur").value > 0) ||
+                       (hr && $("hrArea").value === "person") || (ol && $("olArea").value !== "all") ||
                        ($("effect").value === "pop" && $("inkFaceArea").value === "person") ||
                        (ln && $("lnSrc").value !== "edges");
       if (needMask) updatePersonMask(now);
       if ($("bgOn").checked) backgroundLayer(); else bandMap = null;
+      if (hr) hairLayer(now);
       if (ol) computeOutlines();             // worked out first so raised lines can avoid them
       if (ln) raisedLines();
       if (ol && !olTop) drawOutlines();
@@ -1444,12 +1598,12 @@ $("snap").onclick = () => {
 };
 
 $("hsvReset").onclick = () => {
-  for (const [id, v] of [["hsvH", 0], ["hsvS", 100], ["hsvV", 100], ["hsvC", 100]]) {
+  for (const [id, v] of [["hsvH", 0], ["hsvS", 100], ["hsvV", 100], ["hsvC", 100], ["hsvBlur", 0]]) {
     $(id).value = v; $(id).dispatchEvent(new Event("input", { bubbles: true }));
   }
 };
 // Moving a colour-adjust slider switches the layer on.
-for (const id of ["hsvH", "hsvS", "hsvV", "hsvC"]) $(id).addEventListener("input", e => {
+for (const id of ["hsvH", "hsvS", "hsvV", "hsvC", "hsvBlur"]) $(id).addEventListener("input", e => {
   if (e.isTrusted && !$("hsvOn").checked) { $("hsvOn").checked = true; $("hsvOn").dispatchEvent(new Event("change", { bubbles: true })); }
 });
 function syncBgMode() {
