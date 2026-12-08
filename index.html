@@ -152,6 +152,11 @@
     <div class="row"><span class="lbl"><span>Style</span></span><select id="effect" class="chips" aria-label="Style"><option value="pixel">Pixelate</option><option value="cmyk">Colour dots</option><option value="mono">Black dots</option><option value="pop">Pop art</option></select></div>
     <div class="row"><span class="lbl"><span>Where</span></span><select id="mode" class="chips" aria-label="Where"><option value="features">Eyes, nose, mouth</option><option value="face">Whole face</option><option value="all">Whole picture</option></select></div>
     <label class="row"><span class="lbl"><span id="sizeLabel">Pixel size</span><span id="sizeVal" class="val">14</span></span><input id="size" type="range" min="4" max="40" value="14"></label>
+    <div class="dotsOnly"><h3>Dot depth</h3>
+    <label class="row"><span class="lbl"><span>Dot height</span><span class="val"></span></span><input id="dotH" type="range" min="0" max="100" value="0" data-fmt="pct1"></label>
+    <label class="row"><span class="lbl"><span>Dot shadow</span><span class="val"></span></span><input id="dotSh" type="range" min="0" max="100" value="0" data-fmt="pct1"></label>
+    <label class="row"><span class="lbl"><span>Float distance</span><span class="val"></span></span><input id="dotFl" type="range" min="0" max="100" value="35"></label>
+    </div>
     <div class="pop" hidden><h3>Pop art shadows</h3>
     <div class="row"><span class="lbl"><span>Shadows</span></span><select id="popShadow" class="chips" aria-label="Shadows"><option value="solid">Solid black</option><option value="dots">Black dots</option><option value="both">Dots + solid</option></select></div>
     <label class="row"><span class="lbl"><span>Black dot amount</span><span class="val"></span></span><input id="popK" type="range" min="20" max="300" value="100" data-fmt="pct1"></label>
@@ -188,7 +193,7 @@
   <header><h2>Raised lines</h2><input id="lnOn" type="checkbox" class="sw" checked aria-label="Show Raised lines"><button class="ib side" title="Move panel to other side" aria-label="Move panel to other side">⇄</button><button class="ib close" aria-label="Close">✕</button></header>
     <div class="row"><span class="lbl"><span>Follow</span></span><select id="lnSrc" class="chips" aria-label="Follow"><option value="blocks">Colour blocks</option><option value="silhouette">Silhouette</option><option value="edges">Strong edges</option></select></div>
     <h3>Shape</h3>
-    <label class="row"><span class="lbl"><span>Amount</span><span class="val"></span></span><input id="lnAmt" type="range" min="1" max="50" value="10" data-fmt="pct"></label>
+    <label class="row"><span class="lbl"><span>Amount</span><span class="val"></span></span><input id="lnAmt" type="range" min="1" max="200" value="10" data-fmt="pct"></label>
     <label class="row"><span class="lbl"><span>Ignore short bits</span><span class="val"></span></span><input id="lnMin" type="range" min="0" max="400" value="120"></label>
     <label class="row"><span class="lbl"><span>Simplify</span><span class="val"></span></span><input id="lnBlur" type="range" min="0" max="16" value="6"></label>
     <label class="row"><span class="lbl"><span>Straighten</span><span class="val"></span></span><input id="lnStr" type="range" min="0" max="12" value="4"></label>
@@ -269,7 +274,7 @@ import { FaceLandmarker, ImageSegmenter, FilesetResolver } from
   "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
 
 const WASM = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm";
-const APP_VERSION = "2026-12-08b";   // bump on every release
+const APP_VERSION = "2026-12-08c";   // bump on every release
 
 // Version check: fetch the page fresh (skipping every cache) and compare.
 document.getElementById("verNow").textContent = APP_VERSION;
@@ -513,6 +518,21 @@ function paperFill(x, y, w, h) {
   pctx2.globalCompositeOperation = "source-over";
   ctx.drawImage(paperCv, x, y);
 }
+// Dot depth: a shaded ball (light top-left, dark bottom-right, mid-grey
+// centre) laid over each dot with "overlay", so dots look domed. Cached.
+let ballCv = null, ballFlip = 0;
+function ballSprite(fx) {
+  if (ballCv && ballFlip === fx) return ballCv;
+  const S = 64, c = ballCv || (ballCv = document.createElement("canvas")); ballFlip = fx;
+  c.width = c.height = S;
+  const g = c.getContext("2d");
+  g.clearRect(0, 0, S, S);
+  const gr = g.createRadialGradient(S * (0.5 - 0.18 * fx), S * 0.32, S * 0.02, S / 2, S / 2, S / 2);
+  gr.addColorStop(0, "#ffffff"); gr.addColorStop(0.22, "#c8c8c8"); gr.addColorStop(0.5, "#8a8a8a"); gr.addColorStop(0.85, "#707070"); gr.addColorStop(1, "#4a4a4a");
+  g.fillStyle = gr; g.beginPath(); g.arc(S / 2, S / 2, S / 2, 0, Math.PI * 2); g.fill();
+  return c;
+}
+const shadeCv = document.createElement("canvas"), shadeCtx = shadeCv.getContext("2d");
 function halftone(x, y, w, h, dot, colour, pop = false) {
   x = Math.max(0, Math.floor(x)); y = Math.max(0, Math.floor(y));
   w = Math.min(out.width - x, Math.ceil(w)); h = Math.min(out.height - y, Math.ceil(h));
@@ -552,6 +572,16 @@ function halftone(x, y, w, h, dot, colour, pop = false) {
   ctx.globalCompositeOperation = dark ? "screen" : "multiply";
   const cx = x + w / 2, cy = y + h / 2, R = Math.hypot(w, h) / 2 + dot;
   const maxR = dot * 0.6;             // dot area ~ ink amount; near-solid at full ink
+  // Floating dots: each ink casts a soft shadow down-right (as seen on screen).
+  const dH = +$("dotH").value / 100, dS = +$("dotSh").value / 100;
+  const fx = out.classList.contains("mirror") ? -1 : 1;
+  if (dS > 0) {
+    const dist = dot * (0.05 + +$("dotFl").value / 100 * 0.45);
+    ctx.shadowColor = `rgba(0,0,0,${(dS * 0.45).toFixed(2)})`;
+    ctx.shadowOffsetX = dist * fx; ctx.shadowOffsetY = dist;
+    ctx.shadowBlur = dist * 0.9;
+  }
+  const balls = dH > 0 ? [] : null;
   // In pop art the black ink layer on top does the darks, so the dots skip black.
   // Pop art on light paper leaves the darks to the black ink layer.
   const popDots = pop && $("popShadow").value !== "solid", kStart = Math.min(0.85, Math.max(0.1, 0.6 - 0.25 * (+$("popK").value / 100 - 1)));
@@ -571,9 +601,24 @@ function halftone(x, y, w, h, dot, colour, pop = false) {
         const r = maxR * Math.sqrt(amt);  // dot area tracks ink amount
         ctx.moveTo(qx + r, qy);
         ctx.arc(qx, qy, r, 0, Math.PI * 2);
+        if (balls && r > 1) balls.push(qx - x, qy - y, r);
       }
     }
     ctx.fill();
+  }
+  ctx.shadowColor = "transparent";
+  if (balls && balls.length) {
+    // shade every dot like a little dome, then overlay that onto the dots
+    if (shadeCv.width !== w || shadeCv.height !== h) { shadeCv.width = w; shadeCv.height = h; }
+    else shadeCtx.clearRect(0, 0, w, h);
+    const b = ballSprite(fx);
+    for (let q = 0; q < balls.length; q += 3) {
+      const r = balls[q + 2];
+      shadeCtx.drawImage(b, balls[q] - r, balls[q + 1] - r, 2 * r, 2 * r);
+    }
+    ctx.globalCompositeOperation = "overlay";
+    ctx.globalAlpha = dH;
+    ctx.drawImage(shadeCv, x, y);
   }
   ctx.restore();
 }
@@ -1689,6 +1734,7 @@ $("effect").onchange = () => {
   updateSizeLabel();
   const pop = $("effect").value === "pop";
   document.querySelectorAll(".pop").forEach(el => el.hidden = !pop);
+  document.querySelectorAll(".dotsOnly").forEach(el => el.hidden = $("effect").value === "pixel");
 };
 $("inkLevel").oninput = () => $("inkVal").textContent = $("inkLevel").value;
 $("inkLevelBg").oninput = () => $("inkBgVal").textContent = $("inkLevelBg").value;
@@ -1821,6 +1867,7 @@ function applySettings(st) {
   document.querySelectorAll("#ui input[type=range]").forEach(r => r.dispatchEvent(new Event("input")));
   updateSizeLabel();
   document.querySelectorAll(".pop").forEach(el => el.hidden = $("effect").value !== "pop");
+  document.querySelectorAll(".dotsOnly").forEach(el => el.hidden = $("effect").value === "pixel");
   syncOlBtn();
   syncBgMode();
   refreshChips();
