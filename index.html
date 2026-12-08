@@ -206,10 +206,11 @@
   <header><h2>Hair</h2><input id="hrOn" type="checkbox" class="sw" aria-label="Show Hair"><button class="ib side" title="Move panel to other side" aria-label="Move panel to other side">⇄</button><button class="ib close" aria-label="Close">✕</button></header>
     <p style="font-size:13px;opacity:.75;line-height:1.4;margin:0 0 4px">Turns the hair into an embossed relief. The hair finder loads the first time you switch this on.</p>
     <div class="row"><span class="lbl"><span>Where</span></span><select id="hrArea" class="chips" aria-label="Where"><option value="hair">Hair</option><option value="person">Whole person</option><option value="all">Everywhere</option></select></div>
-    <div class="colours"><label>Shadow<input id="hrC1" type="color" value="#000000"></label><label>Tint<input id="hrC2" type="color" value="#3ec6d8"></label><label>Light<input id="hrC3" type="color" value="#eef2f2"></label></div>
-    <label class="row"><span class="lbl"><span>Depth</span><span class="val"></span></span><input id="hrDepth" type="range" min="0" max="100" value="60"></label>
+    <div class="colours"><label>Shadow<input id="hrC1" type="color" value="#14203a"></label><label>Tint<input id="hrC2" type="color" value="#6a8fc8"></label><label>Light<input id="hrC3" type="color" value="#eef3fa"></label></div>
+    <label class="row"><span class="lbl"><span>Depth</span><span class="val"></span></span><input id="hrDepth" type="range" min="0" max="100" value="55"></label>
+    <label class="row"><span class="lbl"><span>Shine</span><span class="val"></span></span><input id="hrShine" type="range" min="0" max="100" value="60" data-fmt="pct1"></label>
     <label class="row"><span class="lbl"><span>Texture smoothing</span><span class="val"></span></span><input id="hrBlur" type="range" min="0" max="6" value="0" step="0.5"></label>
-    <label class="row"><span class="lbl"><span>Darks to shadow</span><span class="val"></span></span><input id="hrDark" type="range" min="0" max="100" value="30" data-fmt="pct1"></label>
+    <label class="row"><span class="lbl"><span>Darks to shadow</span><span class="val"></span></span><input id="hrDark" type="range" min="0" max="100" value="10" data-fmt="pct1"></label>
     <label class="row"><span class="lbl"><span>Tint amount</span><span class="val"></span></span><input id="hrTint" type="range" min="0" max="100" value="70" data-fmt="pct1"></label>
     <label class="row"><span class="lbl"><span>Raised edge</span><span class="val"></span></span><input id="hrRim" type="range" min="0" max="10" value="5"></label>
     <label class="row"><span class="lbl"><span>Opacity</span><span class="val"></span></span><input id="hrOp" type="range" min="10" max="100" value="100" data-fmt="pct1"></label>
@@ -1393,33 +1394,49 @@ function hairLayer(now) {
     R = hb.R && hb.R.length === n ? hb.R : (hb.R = new Float32Array(n));
     for (let i = 0; i < n; i++) R[i] = md[i * 4 + 3] / 255 * rim * 0.12;
   }
-  const depth = +$("hrDepth").value / 100 * 12, dark = +$("hrDark").value / 100 * 0.6;
+  const depth = +$("hrDepth").value / 100, dark = +$("hrDark").value / 100 * 0.6;
   const tint = +$("hrTint").value / 100, op = +$("hrOp").value / 100;
+  const shine = +$("hrShine").value / 100;
   const c1 = hexRGB($("hrC1").value), c2 = hexRGB($("hrC2").value), c3 = hexRGB($("hrC3").value);
   const fx = out.classList.contains("mirror") ? -1 : 1;     // light stays top-left on screen
   const sm = (a, b, t) => { t = (t - a) / (b - a); t = t < 0 ? 0 : t > 1 ? 1 : t; return t * t * (3 - 2 * t); };
-  const st = 2;     // compare 2px apart: a bolder, grittier carving
-  const mid = 0.4;  // where the tint sits on the shadow -> light ramp
-  for (let y = st; y < h - st; y++) for (let x = st; x < w - st; x++) {
+  // Height map: the fine strand detail (picture minus a blurred copy) on top
+  // of a little of the broad shape, plus the raised edge.
+  if (!hb.Hm) { hb.Hm = new Float32Array(n); hb.Lb = new Float32Array(n); hb.Tm = new Float32Array(n); }
+  const Hm = hb.Hm, Lb = hb.Lb;
+  boxBlur(L, Lb, hb.Tm, w, h, Math.max(2, Math.round(5 * w / 960)));
+  const k = 40 * depth * depth + 6 * depth;           // how tall the strands stand
+  for (let i = 0; i < n; i++) Hm[i] = ((L[i] - Lb[i]) * 2.2 + L[i] * 0.35) * k + (R ? R[i] * 6 * k / 6 : 0);
+  // Light from the top-left, a little in front; highlights use the halfway
+  // vector between the light and the viewer.
+  let lx = -0.55 * fx, ly = -0.55, lz = 0.63;
+  const hx0 = lx, hy0 = ly, hz0 = lz + 1, hl = Math.hypot(hx0, hy0, hz0);
+  const hx = hx0 / hl, hy = hy0 / hl, hz = hz0 / hl;
+  const mid = 0.45;   // where the tint sits on the shadow -> light ramp
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
     const i = y * w + x, j = i * 4, a = A[i];
     if (a < 0.02) { o[j + 3] = 0; continue; }
-    // height = brightness (+ raised edge); light from the top-left
-    const hl = fx > 0 ? i - st * (w + 1) : i - st * (w - 1), hr = fx > 0 ? i + st * (w + 1) : i + st * (w - 1);
-    let g = L[hl] - L[hr];
-    if (R) g += R[hl] - R[hr];
-    let e = 0.62 + g * depth;                // relief shade, 0.62 = flat (light grey)
-    e = e < 0 ? 0 : e > 1 ? 1 : e;
-    // colour: shade runs shadow -> tint -> light; the tint amount mixes in
-    // the relief's mid tones, very dark picture areas fall to shadow
+    // surface slope (Sobel) -> normal
+    const gx = (Hm[i - w + 1] + 2 * Hm[i + 1] + Hm[i + w + 1] - Hm[i - w - 1] - 2 * Hm[i - 1] - Hm[i + w - 1]) * 0.25;
+    const gy = (Hm[i + w - 1] + 2 * Hm[i + w] + Hm[i + w + 1] - Hm[i - w - 1] - 2 * Hm[i - w] - Hm[i - w + 1]) * 0.25;
+    const nl = 1 / Math.sqrt(gx * gx + gy * gy + 1);
+    const nx = -gx * nl, ny = -gy * nl, nz = nl;
+    let dif = nx * lx + ny * ly + nz * lz; dif = dif < 0 ? 0 : dif;
+    let sp = nx * hx + ny * hy + nz * hz; sp = sp < 0 ? 0 : sp;
+    sp *= sp; sp *= sp; sp *= sp; sp *= sp;  // ^16: glints on the ridges
+    // tone: lighting, nudged by the picture's own brightness
+    let t = 0.58 + (dif - lz) * 2 + (L[i] - Lb[i]) * 1.2 + (L[i] - 0.5) * 0.45;
+    t = t < 0 ? 0 : t > 1 ? 1 : t;
     let r, gg, b;
-    const t = e;
-    if (t < mid) { const k = t / mid; r = c1[0] + (c2[0] - c1[0]) * k; gg = c1[1] + (c2[1] - c1[1]) * k; b = c1[2] + (c2[2] - c1[2]) * k; }
-    else { const k = (t - mid) / (1 - mid); r = c2[0] + (c3[0] - c2[0]) * k; gg = c2[1] + (c3[1] - c2[1]) * k; b = c2[2] + (c3[2] - c2[2]) * k; }
-    // less tint: pull the mid tones toward a neutral grey relief
-    const grey = c1[0] + (c3[0] - c1[0]) * t, greyG = c1[1] + (c3[1] - c1[1]) * t, greyB = c1[2] + (c3[2] - c1[2]) * t;
-    r = grey + (r - grey) * tint; gg = greyG + (gg - greyG) * tint; b = greyB + (b - greyB) * tint;
-    const sh = 1 - sm(dark - 0.08, dark + 0.08, L[i]);   // dark areas -> shadow colour
+    if (t < mid) { const q = t / mid; r = c1[0] + (c2[0] - c1[0]) * q; gg = c1[1] + (c2[1] - c1[1]) * q; b = c1[2] + (c2[2] - c1[2]) * q; }
+    else { const q = (t - mid) / (1 - mid); r = c2[0] + (c3[0] - c2[0]) * q; gg = c2[1] + (c3[1] - c2[1]) * q; b = c2[2] + (c3[2] - c2[2]) * q; }
+    // less tint: pull toward a neutral shadow -> light relief
+    const g0 = c1[0] + (c3[0] - c1[0]) * t, g1 = c1[1] + (c3[1] - c1[1]) * t, g2 = c1[2] + (c3[2] - c1[2]) * t;
+    r = g0 + (r - g0) * tint; gg = g1 + (gg - g1) * tint; b = g2 + (b - g2) * tint;
+    const sh = 1 - sm(dark - 0.08, dark + 0.08, L[i]);   // very dark areas -> shadow colour
     r += (c1[0] - r) * sh; gg += (c1[1] - gg) * sh; b += (c1[2] - b) * sh;
+    const s2 = sp * shine * 2.2 * (1 - sh);               // white glints
+    r += (255 - r) * (s2 > 1 ? 1 : s2); gg += (255 - gg) * (s2 > 1 ? 1 : s2); b += (255 - b) * (s2 > 1 ? 1 : s2);
     o[j] = r; o[j + 1] = gg; o[j + 2] = b; o[j + 3] = a * op * 255;
   }
   hrOut.width = w; hrOut.height = h;
