@@ -1025,15 +1025,19 @@ function computeOutlines() {
   olCtx.drawImage(video, 0, 0, w, h);
   olCtx.filter = "none";
   const d = olCtx.getImageData(0, 0, w, h).data;
-  if (ob.n !== n) ob = { n, L: new Float32Array(n), E: new Uint8Array(n), T: new Uint8Array(n), Q: new Int32Array(n) };
-  const { L, E, T, Q } = ob;
+  if (ob.n !== n) ob = { n, L: new Float32Array(n), M: new Float32Array(n), E: new Uint8Array(n), T: new Uint8Array(n), Q: new Int32Array(n) };
+  const { L, M, E, T, Q } = ob;
   for (let i = 0, j = 0; i < n; i++, j += 4) L[i] = 0.299 * d[j] + 0.587 * d[j + 1] + 0.114 * d[j + 2];
 
   // Edges: brightness change above a threshold set by Detail.
   const thr = 12 + (100 - +$("olDet").value) * 1.1;
   const area = $("olArea").value, pm = personMask, useMask = area !== "all" && pm;
-  const bd = Math.ceil(blur) + 1;
-  E.fill(0);
+  // Smoothing spreads each edge out, so measure the change across a matching
+  // distance (otherwise smoothed edges fall under the threshold and vanish),
+  // then keep only the centre line of each wider edge.
+  const st = 1 + Math.round(blur);
+  const bd = st + 1;
+  E.fill(0); M.fill(0);
   for (let y = bd; y < h - bd; y++) {
     const my = useMask ? Math.min(pm.h - 1, (y * pm.h / h) | 0) : 0;
     for (let x = bd; x < w - bd; x++) {
@@ -1042,12 +1046,21 @@ function computeOutlines() {
         const person = pm.data[my * pm.w + Math.min(pm.w - 1, (x * pm.w / w) | 0)] >= 0.5;
         if ((area === "person") !== person) continue;
       }
-      const gx = L[i + 1] - L[i - 1], gy = L[i + w] - L[i - w];
-      if (Math.abs(gx) + Math.abs(gy) > thr) E[i] = 1;
+      const gx = L[i + st] - L[i - st], gy = L[i + st * w] - L[i - st * w];
+      const m = Math.abs(gx) + Math.abs(gy);
+      if (m > thr) { M[i] = m; E[i] = Math.abs(gx) >= Math.abs(gy) ? 1 : 4; }
     }
   }
+  if (st > 1) {
+    for (let i = 0; i < n; i++) {
+      if (!E[i]) continue;
+      const a = E[i] === 1 ? 1 : w;           // compare across the edge
+      E[i] = M[i] >= M[i - a] && M[i] >= M[i + a] ? 5 : 0;
+    }
+  }
+  for (let i = 0; i < n; i++) if (E[i]) E[i] = 1;
   // Drop short scraps (specks and noise).
-  const minLen = +$("olMin").value * sc;
+  const minLen = +$("olMin").value * sc / (st > 1 ? 2 : 1);   // centre lines are half as wide
   if (minLen > 0) {
     for (let i0 = 0; i0 < n; i0++) {
       if (E[i0] !== 1) continue;
