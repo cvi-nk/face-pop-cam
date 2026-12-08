@@ -171,7 +171,8 @@
   <header><h2>Backdrop</h2><input id="bgOn" type="checkbox" class="sw" checked aria-label="Show Backdrop"><button class="ib side" title="Move panel to other side" aria-label="Move panel to other side">⇄</button><button class="ib close" aria-label="Close">✕</button></header>
     <div class="row"><span class="lbl"><span>Colours</span></span><select id="bgMode" class="chips" aria-label="Colours"><option value="pal">3 colours + tints</option><option value="orig">Original colours</option></select></div>
     <label class="row"><span class="lbl"><span>Background blur</span><span class="val"></span></span><input id="bgSoft" type="range" min="0" max="40" value="0"></label>
-    <p style="font-size:12px;opacity:.7;line-height:1.35;margin:-4px 0 4px">Blur works even with the Backdrop switched off: the camera background is softened before the dots and other layers are made.</p>
+    <div class="row"><span class="lbl"><span>Blur</span></span><select id="bgSoftLn" class="chips" aria-label="Blur"><option value="flat">Dots &amp; colours</option><option value="lines">Lines too</option></select></div>
+    <p style="font-size:12px;opacity:.7;line-height:1.35;margin:-4px 0 4px">Blurs the finished background (dots, colour blocks) so dots and block edges go fuzzy. The person stays sharp. Works with the Backdrop on or off.</p>
     <label class="row bgOrig"><span class="lbl"><span>Number of colours</span><span class="val"></span></span><input id="bgK" type="range" min="2" max="24" value="6"></label>
     <label class="row"><span class="lbl"><span>Simplify</span><span class="val"></span></span><input id="bgBlur" type="range" min="0" max="24" value="10"></label>
     <label class="row"><span class="lbl"><span>Pixel size</span><span class="val"></span></span><input id="bgPix" type="range" min="1" max="16" value="3"></label>
@@ -240,7 +241,8 @@
     <h3>Dot inks</h3>
     <div class="colours"><label>Ink 1<input id="colC" type="color" class="pal" value="#00a0e1"></label><label>Ink 2<input id="colM" type="color" class="pal" value="#e6007d"></label><label>Ink 3<input id="colY" type="color" class="pal" value="#ffe100"></label><label>Ink 4<input id="colK" type="color" class="pal" value="#1e1c1e"></label></div>
     <h3>Other</h3>
-    <div class="colours"><label>Paper<input id="colPaper" type="color" class="pal" value="#f4efe2"></label><label>Black ink<input id="colInk" type="color" class="pal" value="#121014"></label><label>Raised lines<input id="lnCol" type="color" class="pal" value="#ffffff"></label></div>
+    <div class="colours"><label>Paper: face<input id="colPaper" type="color" class="pal" value="#f4efe2"></label><label>Paper: background<input id="colPaperBg" type="color" class="pal" value="#f4efe2"></label><label>Black ink<input id="colInk" type="color" class="pal" value="#121014"></label><label>Raised lines<input id="lnCol" type="color" class="pal" value="#ffffff"></label></div>
+    <div class="row"><span class="lbl"><span>Face paper covers</span></span><select id="paperArea" class="chips" aria-label="Face paper covers"><option value="person">Whole person</option><option value="face">Face only</option></select></div>
 </section>
 <section id="sLooks" class="sheet" hidden>
   <header><h2>Saved looks</h2><button class="ib side" title="Move panel to other side" aria-label="Move panel to other side">⇄</button><button class="ib close" aria-label="Close">✕</button></header>
@@ -429,18 +431,59 @@ const PALETTES = {
   // Ideal process inks on white paper: multiplied together they rebuild the
   // camera's own colours instead of tinting them.
   natural:   { colC: "#00ffff", colM: "#ff00ff", colY: "#ffff00", colK: "#141414",
-               colPaper: "#ffffff", colInk: "#121014", lnCol: "#ffffff" },
+               colPaper: "#ffffff", colPaperBg: "#ffffff", colInk: "#121014", lnCol: "#ffffff" },
   classic:   { colC: "#00a0e1", colM: "#e6007d", colY: "#ffe100", colK: "#1e1c1e",
-               colPaper: "#f4efe2", colInk: "#121014", lnCol: "#ffffff" },
+               colPaper: "#f4efe2", colPaperBg: "#f4efe2", colInk: "#121014", lnCol: "#ffffff" },
   comic:     { colC: "#1f5fbf", colM: "#e2231a", colY: "#ffd400", colK: "#151515",
-               colPaper: "#fbf3dc", colInk: "#111111", lnCol: "#ffffff" },
+               colPaper: "#fbf3dc", colPaperBg: "#fbf3dc", colInk: "#111111", lnCol: "#ffffff" },
   neon:      { colC: "#ff2bd6", colM: "#39ff14", colY: "#00b3ff", colK: "#ffffff",
-               colPaper: "#0b0614", colInk: "#1a0033", lnCol: "#ff2bd6" },
+               colPaper: "#0b0614", colPaperBg: "#0b0614", colInk: "#1a0033", lnCol: "#ff2bd6" },
   news:      { colC: "#5f8a8f", colM: "#b5536a", colY: "#d9b84a", colK: "#3b2a1e",
-               colPaper: "#e9dcb5", colInk: "#2b1d14", lnCol: "#f3e7c9" },
+               colPaper: "#e9dcb5", colPaperBg: "#e9dcb5", colInk: "#2b1d14", lnCol: "#f3e7c9" },
   blueprint: { colC: "#7fd3ff", colM: "#b8f0ff", colY: "#4fa8ff", colK: "#ffffff",
-               colPaper: "#0d2c5e", colInk: "#06183a", lnCol: "#e8f4ff" },
+               colPaper: "#0d2c5e", colPaperBg: "#0d2c5e", colInk: "#06183a", lnCol: "#e8f4ff" },
 };
+// Paper behind the dots: the face (or whole person) can have a different
+// paper colour from the background.
+const paperCv = document.createElement("canvas"), pctx2 = paperCv.getContext("2d");
+let areaMaskCv = null, areaMaskAt = -1;
+// Alpha mask of the "face" area for the whole frame (person cutout or face ovals).
+function faceAreaMask(kind) {
+  if (areaMaskAt === lastTime + kind && areaMaskCv) return areaMaskCv;
+  const W = out.width, H = out.height, sc = Math.min(1, 640 / Math.max(W, H));
+  const c = areaMaskCv || (areaMaskCv = document.createElement("canvas")), cx = c.getContext("2d");
+  c.width = Math.round(W * sc); c.height = Math.round(H * sc);
+  cx.clearRect(0, 0, c.width, c.height);
+  if (kind === "person") {
+    if (!personMask) return null;
+    cx.imageSmoothingEnabled = true; cx.filter = "blur(1px)";
+    cx.drawImage(maskCanvas(personMask), 0, 0, c.width, c.height);
+    cx.filter = "none";
+  } else {
+    cx.fillStyle = "#fff";
+    for (const pts of lastFaces) {
+      cx.beginPath();
+      FACE_LOOP.forEach((k, q) => { const px = pts[k].x * c.width, py = pts[k].y * c.height; q ? cx.lineTo(px, py) : cx.moveTo(px, py); });
+      cx.closePath(); cx.fill();
+    }
+  }
+  areaMaskAt = lastTime + kind;
+  return c;
+}
+function paperFill(x, y, w, h) {
+  const face = $("colPaper").value, bg = $("colPaperBg").value;
+  const m = face !== bg ? faceAreaMask($("paperArea").value) : null;
+  ctx.fillStyle = m ? bg : face; ctx.fillRect(x, y, w, h);
+  if (!m) return;
+  paperCv.width = w; paperCv.height = h;
+  const sx = m.width / out.width;
+  pctx2.imageSmoothingEnabled = true;
+  pctx2.drawImage(m, x * sx, y * sx, w * sx, h * sx, 0, 0, w, h);
+  pctx2.globalCompositeOperation = "source-in";
+  pctx2.fillStyle = face; pctx2.fillRect(0, 0, w, h);
+  pctx2.globalCompositeOperation = "source-over";
+  ctx.drawImage(paperCv, x, y);
+}
 function halftone(x, y, w, h, dot, colour, pop = false) {
   x = Math.max(0, Math.floor(x)); y = Math.max(0, Math.floor(y));
   w = Math.min(out.width - x, Math.ceil(w)); h = Math.min(out.height - y, Math.ceil(h));
@@ -476,7 +519,7 @@ function halftone(x, y, w, h, dot, colour, pop = false) {
 
   ctx.save();
   ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
-  ctx.fillStyle = $("colPaper").value; ctx.fillRect(x, y, w, h);
+  paperFill(x, y, w, h);
   ctx.globalCompositeOperation = dark ? "screen" : "multiply";
   const cx = x + w / 2, cy = y + h / 2, R = Math.hypot(w, h) / 2 + dot;
   const maxR = dot * 0.6;             // dot area ~ ink amount; near-solid at full ink
@@ -1312,6 +1355,24 @@ function drawOutlines() {
   ctx.restore();
 }
 
+// ---- Background blur: softens what has been drawn so far (dots, flat
+// colour blocks, and optionally lines), outside the person only.
+const blCv = document.createElement("canvas"), blCtx = blCv.getContext("2d");
+function blurBackground() {
+  if (!personMask) return;
+  const W = out.width, H = out.height, r = +$("bgSoft").value * W / 1280;
+  if (blCv.width !== W || blCv.height !== H) { blCv.width = W; blCv.height = H; }
+  blCtx.clearRect(0, 0, W, H);
+  blCtx.filter = `blur(${r.toFixed(1)}px)`;
+  blCtx.drawImage(out, 0, 0);
+  blCtx.filter = "blur(2px)";
+  blCtx.globalCompositeOperation = "destination-out";   // keep the person sharp
+  blCtx.imageSmoothingEnabled = true;
+  blCtx.drawImage(maskCanvas(personMask), 0, 0, W, H);
+  blCtx.globalCompositeOperation = "source-over"; blCtx.filter = "none";
+  ctx.drawImage(blCv, 0, 0);
+}
+
 // ---- Hair layer: embossed relief ---------------------------------------------------
 // The hair's own light/dark detail becomes a height map lit from the top-left
 // (like a carved or plaster relief). Dark parts drop to the shadow colour,
@@ -1472,7 +1533,7 @@ const fgCv = document.createElement("canvas"), fgCtx = fgCv.getContext("2d");
 function updateSource() {
   const h = +$("hsvH").value, sat = +$("hsvS").value, v = +$("hsvV").value, c = +$("hsvC").value;
   const on = $("hsvOn").checked, W = out.width, H = out.height;
-  const blur = personMask ? +$("bgSoft").value * W / 1280 : 0;
+  const blur = 0;   // background blur now happens after the layers (blurBackground)
   const colOn = on && (h || sat !== 100 || v !== 100 || c !== 100);
   if (!colOn && !blur) { camSrc = video; return; }
   if (srcCv.width !== W || srcCv.height !== H) { srcCv.width = W; srcCv.height = H; }
@@ -1519,15 +1580,19 @@ function drawFrame() {
       const ol = $("olOn").checked, olTop = $("olTop").checked, ln = $("lnOn").checked;
       const hr = $("hrOn").checked;
       const needMask = $("bgOn").checked || +$("bgSoft").value > 0 ||
+                       ($("colPaper").value !== $("colPaperBg").value && $("paperArea").value === "person") ||
                        (hr && $("hrArea").value !== "all") || (ol && $("olArea").value !== "all") ||
                        ($("effect").value === "pop" && $("inkFaceArea").value === "person") ||
                        (ln && $("lnSrc").value !== "edges");
       if (needMask) updatePersonMask(now);
       if ($("bgOn").checked) backgroundLayer(); else bandMap = null;
+      const soft = +$("bgSoft").value > 0, softLines = $("bgSoftLn").value === "lines";
+      if (soft && !softLines) blurBackground();
       if (hr) hairLayer(now);
       if (ol) computeOutlines();             // worked out first so raised lines can avoid them
       if (ln) raisedLines();
       if (ol && !olTop) drawOutlines();
+      if (soft && softLines) blurBackground();
       if ($("wsOn").checked) washLayer();
       if (ol && olTop) drawOutlines();       // on top of everything
     }
