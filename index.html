@@ -177,6 +177,7 @@
 <section id="sBg" class="sheet" hidden>
   <header><h2>Backdrop</h2><input id="bgOn" type="checkbox" class="sw" checked aria-label="Show Backdrop"><button class="ib side" title="Move panel to other side" aria-label="Move panel to other side">⇄</button><button class="ib close" aria-label="Close">✕</button></header>
     <div class="row"><span class="lbl"><span>Colours</span></span><select id="bgMode" class="chips" aria-label="Colours"><option value="pal">3 colours + tints</option><option value="orig">Original colours</option></select></div>
+    <label class="row"><span class="lbl"><span>Opacity</span><span class="val"></span></span><input id="bgOp" type="range" min="0" max="100" value="100" data-fmt="pct1"></label>
     <label class="row"><span class="lbl"><span>Background blur</span><span class="val"></span></span><input id="bgSoft" type="range" min="0" max="40" value="0"></label>
     <div class="row"><span class="lbl"><span>Blur</span></span><select id="bgSoftLn" class="chips" aria-label="Blur"><option value="flat">Dots &amp; colours</option><option value="lines">Lines too</option></select></div>
     <p style="font-size:12px;opacity:.7;line-height:1.35;margin:-4px 0 4px">Blurs the finished background (dots, colour blocks) so dots and block edges go fuzzy. The person stays sharp. Works with the Backdrop on or off.</p>
@@ -259,6 +260,9 @@
 <section id="sDisp" class="sheet" hidden>
   <header><h2>Display & wall mode</h2><button class="ib side" title="Move panel to other side" aria-label="Move panel to other side">⇄</button><button class="ib close" aria-label="Close">✕</button></header>
     <div class="row"><span class="lbl"><span>Picture</span></span><select id="dispFit" class="chips" aria-label="Picture"><option value="fill">Fill screen</option><option value="fit">Show all</option></select></div>
+    <label class="row"><span class="lbl"><span>Zoom</span><span class="val"></span></span><input id="zoom" type="range" min="100" max="400" value="100" data-fmt="pct1"></label>
+    <label class="row"><span class="lbl"><span>Zoom left / right</span><span class="val"></span></span><input id="zoomX" type="range" min="-100" max="100" value="0"></label>
+    <label class="row"><span class="lbl"><span>Zoom up / down</span><span class="val"></span></span><input id="zoomY" type="range" min="-100" max="100" value="0"></label>
     <label class="check"><input id="dispAuto" type="checkbox" class="sw" checked> <span>Start camera automatically</span></label>
     <label class="check"><input id="dispGal" type="checkbox" class="sw"> <span>Open in art mode</span></label>
     <label class="check"><input id="dispWake" type="checkbox" class="sw" checked> <span>Keep screen on</span></label>
@@ -274,7 +278,7 @@ import { FaceLandmarker, ImageSegmenter, FilesetResolver } from
   "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
 
 const WASM = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm";
-const APP_VERSION = "2026-12-08c";   // bump on every release
+const APP_VERSION = "2026-12-08d";   // bump on every release
 
 // Version check: fetch the page fresh (skipping every cache) and compare.
 document.getElementById("verNow").textContent = APP_VERSION;
@@ -1125,7 +1129,7 @@ const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map(v => (v
 
 function updatePersonMask(now) {
   if (!segmenter) return;
-  segmenter.segmentForVideo(video, now, res => {
+  segmenter.segmentForVideo(rawSrc, now, res => {
     const m = res.confidenceMasks && res.confidenceMasks[0];
     if (!m) return;
     const data = m.getAsFloat32Array();
@@ -1212,6 +1216,7 @@ function backgroundLayer() {
   bgOctx.putImageData(img, 0, 0);
   ctx.save();
   ctx.imageSmoothingEnabled = false;      // keep the tint pixels crisp
+  ctx.globalAlpha = +$("bgOp").value / 100;
   ctx.drawImage(bgOut, 0, 0, W, H);
   ctx.restore();
 }
@@ -1271,6 +1276,7 @@ function originalColours(w, h, d, isBg, W, H) {
   bgOctx.putImageData(img, 0, 0);
   ctx.save();
   ctx.imageSmoothingEnabled = false;
+  ctx.globalAlpha = +$("bgOp").value / 100;
   ctx.drawImage(bgOut, 0, 0, W, H);
   ctx.restore();
 }
@@ -1287,7 +1293,7 @@ function computeOutlines() {
   const blur = +$("olBlur").value;
   olCv.width = w; olCv.height = h;
   olCtx.filter = blur ? `blur(${blur}px)` : "none";
-  olCtx.drawImage(video, 0, 0, w, h);
+  olCtx.drawImage(rawSrc, 0, 0, w, h);
   olCtx.filter = "none";
   const d = olCtx.getImageData(0, 0, w, h).data;
   if (ob.n !== n) ob = { n, L: new Float32Array(n), M: new Float32Array(n), E: new Uint8Array(n), T: new Uint8Array(n), Q: new Int32Array(n) };
@@ -1477,7 +1483,7 @@ function hairLayer(now) {
     if (!hairSeg) { if (!hairLoading) loadHair(); return; }
     if (now - hairLast > 120) {          // hair moves slowly: ~8 updates a second is plenty
       hairLast = now;
-      hairSeg.segmentForVideo(video, now, res => {
+      hairSeg.segmentForVideo(rawSrc, now, res => {
         const ms = res.confidenceMasks; if (!ms || !ms.length) return;
         const m = ms[ms.length - 1], data = m.getAsFloat32Array();
         if (!hairMask || hairMask.data.length !== data.length)
@@ -1605,6 +1611,22 @@ function frame() {
 // Colour adjust (HSV): applied to the camera picture first, so every layer
 // works from the adjusted colours. Face finding, the person cutout and the
 // outlines still read the raw camera.
+// Zoom: crop the centre of the camera into a canvas that every layer, the
+// face finder and the cutout read from (so dots and lines keep their size).
+const zoomCv = document.createElement("canvas"), zoomCtx = zoomCv.getContext("2d");
+let rawSrc = video;
+function updateZoom() {
+  const z = +$("zoom").value / 100, W = out.width, H = out.height;
+  if (z <= 1.001) { rawSrc = video; return; }
+  if (zoomCv.width !== W || zoomCv.height !== H) { zoomCv.width = W; zoomCv.height = H; }
+  const vw = video.videoWidth, vh = video.videoHeight, sw = vw / z, sh = vh / z;
+  const py = +$("zoomY").value / 100;                                  // pan, -1..1
+  const px = +$("zoomX").value / 100 * (out.classList.contains("mirror") ? -1 : 1);  // as seen on screen
+  const sx = (vw - sw) / 2 * (1 + px), sy = (vh - sh) / 2 * (1 + py);
+  zoomCtx.imageSmoothingEnabled = true;
+  zoomCtx.drawImage(video, sx, sy, sw, sh, 0, 0, W, H);
+  rawSrc = zoomCv;
+}
 const srcCv = document.createElement("canvas"), srcCtx = srcCv.getContext("2d");
 let camSrc = video;
 const fgCv = document.createElement("canvas"), fgCtx = fgCv.getContext("2d");
@@ -1613,12 +1635,12 @@ function updateSource() {
   const on = $("hsvOn").checked, W = out.width, H = out.height;
   const blur = 0;   // background blur now happens after the layers (blurBackground)
   const colOn = on && (h || sat !== 100 || v !== 100 || c !== 100);
-  if (!colOn && !blur) { camSrc = video; return; }
+  if (!colOn && !blur) { camSrc = rawSrc; return; }
   if (srcCv.width !== W || srcCv.height !== H) { srcCv.width = W; srcCv.height = H; }
   const col = colOn ? `hue-rotate(${h}deg) saturate(${sat}%) brightness(${v}%) contrast(${c}%)` : "none";
   // Background blur: draw the whole picture blurred, then the sharp person on top.
   srcCtx.filter = blur ? `${colOn ? col + " " : ""}blur(${blur.toFixed(1)}px)` : col;
-  srcCtx.drawImage(video, 0, 0, W, H);
+  srcCtx.drawImage(rawSrc, 0, 0, W, H);
   srcCtx.filter = "none";
   if (blur) {
     if (fgCv.width !== W || fgCv.height !== H) { fgCv.width = W; fgCv.height = H; }
@@ -1628,7 +1650,7 @@ function updateSource() {
     fgCtx.drawImage(maskCanvas(personMask), 0, 0, W, H);
     fgCtx.filter = col;
     fgCtx.globalCompositeOperation = "source-in";
-    fgCtx.drawImage(video, 0, 0, W, H);
+    fgCtx.drawImage(rawSrc, 0, 0, W, H);
     fgCtx.globalCompositeOperation = "source-over"; fgCtx.filter = "none";
     srcCtx.drawImage(fgCv, 0, 0);
   }
@@ -1639,12 +1661,13 @@ function drawFrame() {
     if (out.width !== video.videoWidth) {
       out.width = video.videoWidth; out.height = video.videoHeight;
     }
+    updateZoom();
     updateSource();
     ctx.drawImage(camSrc, 0, 0, out.width, out.height);
     const now = performance.now();
     if (now > lastTime) {
       lastTime = now;
-      const res = landmarker.detectForVideo(video, now);
+      const res = landmarker.detectForVideo(rawSrc, now);
       const faces = res.faceLandmarks || [];
       lastFaces = faces;
       facesEl.textContent = "Faces: " + faces.length;
