@@ -264,11 +264,12 @@
     <label class="row"><span class="lbl"><span>Zoom left / right</span><span class="val"></span></span><input id="zoomX" type="range" min="-100" max="100" value="0"></label>
     <label class="row"><span class="lbl"><span>Zoom up / down</span><span class="val"></span></span><input id="zoomY" type="range" min="-100" max="100" value="0"></label>
     <h3>Cut-out shadow &amp; echo</h3>
+    <div class="row"><span class="lbl"><span>Shift applies to</span></span><select id="mTarget" class="chips" aria-label="Shift applies to"><option value="paper">Paper colours</option><option value="backdrop">Backdrop</option><option value="both">Paper + backdrop</option><option value="all">Everything</option></select></div>
     <label class="row"><span class="lbl"><span>Cut-out offset left / right</span><span class="val"></span></span><input id="mOffX" type="range" min="-25" max="25" value="0"></label>
     <label class="row"><span class="lbl"><span>Cut-out offset up / down</span><span class="val"></span></span><input id="mOffY" type="range" min="-25" max="25" value="0"></label>
     <label class="row"><span class="lbl"><span>Cut-out delay</span><span class="val"></span></span><input id="mDelay" type="range" min="0" max="2000" step="50" value="0" data-fmt="ms"></label>
     <label class="row"><span class="lbl"><span>Trail</span><span class="val"></span></span><input id="mTrail" type="range" min="0" max="100" value="0" data-fmt="pct1"></label>
-    <p style="font-size:13px;opacity:.75;line-height:1.4;margin:0">Offset shifts the person cut-out, so the backdrop leaves a coloured shadow beside you even when still. Cut-out delay makes the backdrop and other cut-out layers lag behind you. Trail leaves fading afterimages when you move.</p>
+    <p style="font-size:13px;opacity:.75;line-height:1.4;margin:0">Offset and delay shift the face/background split for the chosen layers, leaving a coloured shadow beside you even when still. Blur, hair and outlines keep the true cut-out unless you pick Everything. Cut-out delay makes the backdrop and other cut-out layers lag behind you. Trail leaves fading afterimages when you move.</p>
     <label class="check"><input id="dispAuto" type="checkbox" class="sw" checked> <span>Start camera automatically</span></label>
     <label class="check"><input id="dispGal" type="checkbox" class="sw"> <span>Open in art mode</span></label>
     <label class="check"><input id="dispWake" type="checkbox" class="sw" checked> <span>Keep screen on</span></label>
@@ -284,7 +285,7 @@ import { FaceLandmarker, ImageSegmenter, FilesetResolver } from
   "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
 
 const WASM = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm";
-const APP_VERSION = "2026-12-08e";   // bump on every release
+const APP_VERSION = "2026-12-08f";   // bump on every release
 
 // Version check: fetch the page fresh (skipping every cache) and compare.
 document.getElementById("verNow").textContent = APP_VERSION;
@@ -501,13 +502,16 @@ function faceAreaMask(kind) {
   if (kind === "person") {
     if (!personMask) return null;
     cx.imageSmoothingEnabled = true; cx.filter = "blur(1px)";
-    cx.drawImage(maskCanvas(personMask), 0, 0, c.width, c.height);
+    cx.drawImage(maskCanvas(maskFor("paper")), 0, 0, c.width, c.height);
     cx.filter = "none";
   } else {
     cx.fillStyle = "#fff";
     for (const pts of lastFaces) {
       cx.beginPath();
-      FACE_LOOP.forEach((k, q) => { const px = pts[k].x * c.width, py = pts[k].y * c.height; q ? cx.lineTo(px, py) : cx.moveTo(px, py); });
+      const sh = maskFor("paper") !== personMask;
+      const ox = sh ? +$("mOffX").value / 100 * c.width * (out.classList.contains("mirror") ? -1 : 1) : 0;
+      const oy = sh ? +$("mOffY").value / 100 * c.height : 0;
+      FACE_LOOP.forEach((k, q) => { const px = pts[k].x * c.width + ox, py = pts[k].y * c.height + oy; q ? cx.lineTo(px, py) : cx.moveTo(px, py); });
       cx.closePath(); cx.fill();
     }
   }
@@ -1163,16 +1167,21 @@ function updatePersonMask(now) {
     slot.data.set(data); slot.t = now;
     maskHist.push(slot);
     const use = maskHist[0];          // oldest kept = the one ~delay ms ago
-    if (!personMask || personMask.data.length !== data.length)
+    if (!personMask || personMask.data.length !== data.length) {
       personMask = { data: new Float32Array(data.length), w: m.width, h: m.height };
-    // Cut-out offset: shift the cut-out (as seen on screen) so a coloured
-    // "shadow" of the person sits beside them even when they stand still.
+      personMaskFx = { data: new Float32Array(data.length), w: m.width, h: m.height };
+    }
+    // Shifted copy: delayed and offset (as seen on screen), so the paper
+    // colours / backdrop leave a coloured "shadow" beside the person, even
+    // when they stand still. Which layers use it is chosen in the Display card.
     const src = delay ? use.data : data, w = m.width, h = m.height;
     let dx = Math.round(+$("mOffX").value / 100 * w), dy = Math.round(+$("mOffY").value / 100 * h);
     if (out.classList.contains("mirror")) dx = -dx;
-    if (!dx && !dy) personMask.data.set(src);
+    const all = $("mTarget").value === "all";
+    personMask.data.set(data);
+    if (!dx && !dy) personMaskFx.data.set(src);
     else {
-      const o = personMask.data;
+      const o = personMaskFx.data;
       for (let y = 0; y < h; y++) {
         const sy = y - dy;
         for (let x = 0; x < w; x++) {
@@ -1181,10 +1190,17 @@ function updatePersonMask(now) {
         }
       }
     }
-    personMask.cv = null;   // alpha canvas rebuilt on demand
+    if (all) personMask.data.set(personMaskFx.data);
+    personMask.cv = null; personMaskFx.cv = null;   // alpha canvases rebuilt on demand
   });
 }
 const maskHist = [];
+let personMaskFx = null;
+// The cut-out a layer should use: the shifted one if the shift applies to it.
+function maskFor(kind) {
+  const t = $("mTarget").value;
+  return (t === kind || t === "both" || t === "all") && personMaskFx ? personMaskFx : personMask;
+}
 // A mask {data, w, h} as a small canvas whose alpha is the confidence, so it can
 // be scaled up smoothly with drawImage.
 function maskCanvas(mk) {
@@ -1209,7 +1225,7 @@ function backgroundLayer() {
   const d = bgCtx.getImageData(0, 0, w, h).data;
 
   // Which pixels are background (person confidence below the cutout edge)?
-  const pm = personMask, edge = +$("bgEdge").value / 100;
+  const pm = maskFor("backdrop"), edge = +$("bgEdge").value / 100;
   const isBg = new Uint8Array(n), L = new Float32Array(n);
   const hist = new Uint32Array(256); let cnt = 0;
   for (let y = 0; y < h; y++) {
