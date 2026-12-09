@@ -1,0 +1,2285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Face Pop Cam Fast</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#111111">
+<link rel="icon" href="icon-192.png">
+<style>
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; height: 100%; background: #000; color: #f2f2f2; overflow: hidden;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    -webkit-tap-highlight-color: transparent; }
+  /* The picture always fills the screen; controls float over it. */
+  #stage { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; }
+  canvas { width: 100vw; height: 100vh; object-fit: contain; display: block; }
+  body.fill canvas { object-fit: cover; }
+  canvas.mirror { transform: scaleX(-1); }
+  video { display: none; }
+  #status { position: absolute; inset: 0; display: flex; align-items: center;
+    justify-content: center; text-align: center; padding: 24px; font-size: 20px; line-height: 1.5; }
+  #status.hidden { display: none; }
+  #faces { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); background: rgba(0,0,0,.45);
+    padding: 6px 12px; border-radius: 999px; font-size: 14px; }
+
+  /* ---- floating button rail ---- */
+  #rail { position: fixed; top: 50%; right: max(10px, env(safe-area-inset-right));
+    transform: translateY(-50%); display: flex; flex-direction: column; gap: 6px;
+    max-height: calc(100vh - 20px); overflow-y: auto; scrollbar-width: none;
+    padding: 6px; border-radius: 22px; z-index: 5; transition: opacity .5s; }
+  body.swap #rail { right: auto; left: max(10px, env(safe-area-inset-left)); }
+  body.idle #rail { opacity: .18; }
+  .rb { position: relative; width: 64px; padding: 8px 0 6px; border: none; border-radius: 16px;
+    background: rgba(0,0,0,.38); color: #fff; font: inherit; font-size: 11px; letter-spacing: .02em;
+    display: flex; flex-direction: column; align-items: center; gap: 3px; cursor: pointer;
+    text-shadow: 0 1px 2px rgba(0,0,0,.8); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); }
+  .rb svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 1.8;
+    stroke-linecap: round; stroke-linejoin: round; filter: drop-shadow(0 1px 1px rgba(0,0,0,.7)); }
+  .rb:active { background: rgba(255,255,255,.25); }
+  .rb.open { background: rgba(255,255,255,.9); color: #111; text-shadow: none; }
+  .rb.open svg { filter: none; }
+  .rb:disabled { opacity: .35; }
+  .rb.layer::after { content: ""; position: absolute; top: 7px; right: 9px; width: 8px; height: 8px;
+    border-radius: 50%; background: #4cd964; box-shadow: 0 0 0 1.5px rgba(0,0,0,.5); }
+  .rb.layer.off::after { background: transparent; box-shadow: 0 0 0 1.5px rgba(255,255,255,.7); }
+  .rb.layer.off { color: rgba(255,255,255,.6); }
+  .rb.layer.off.open { color: #555; }
+  .rb.primary { background: #ff5a36; }
+  .sep { height: 1px; margin: 2px 10px; background: rgba(255,255,255,.25); flex: none; }
+
+  /* ---- settings sheet (one at a time, see-through) ---- */
+  .sheet { position: fixed; top: 10px; left: max(10px, env(safe-area-inset-left));
+    width: min(320px, calc(100vw - 110px)); max-height: calc(100vh - 20px); overflow-y: auto;
+    background: rgba(12,12,12,.55); border-radius: 18px; padding: 0 14px 14px; z-index: 6;
+    box-shadow: 0 6px 30px rgba(0,0,0,.35); scrollbar-width: thin;
+    transition: background .15s; }
+  body.swap .sheet { left: auto; right: max(10px, env(safe-area-inset-right)); }
+  .sheet header { position: sticky; top: 0; display: flex; align-items: center; gap: 8px;
+    padding: 12px 0 10px; margin-bottom: 4px; background: inherit; z-index: 1; }
+  .sheet h2 { flex: 1; margin: 0; font-size: 17px; font-weight: 600; }
+  .sheet header .ib { width: 36px; height: 36px; border-radius: 50%; border: none;
+    background: rgba(255,255,255,.14); color: #fff; font-size: 18px; line-height: 1; cursor: pointer; }
+  .sheet .row { display: block; padding: 7px 0; font-size: 14px; }
+  .sheet .row > .lbl { display: flex; justify-content: space-between; margin-bottom: 4px;
+    text-shadow: 0 1px 2px rgba(0,0,0,.9); }
+  .sheet .val { opacity: .75; font-variant-numeric: tabular-nums; }
+  .sheet input[type=range] { width: 100%; margin: 0; height: 28px; accent-color: #ff5a36; }
+  .sheet .colours { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; padding: 6px 0; }
+  .sheet .colours label { display: flex; flex-direction: column; align-items: center; gap: 4px;
+    font-size: 12px; text-align: center; }
+  input[type=color] { width: 48px; height: 40px; border: 2px solid rgba(255,255,255,.5);
+    border-radius: 12px; padding: 0; background: none; cursor: pointer; }
+  input[type=color]::-webkit-color-swatch-wrapper { padding: 0; }
+  input[type=color]::-webkit-color-swatch { border: none; border-radius: 10px; }
+  .sheet .check { display: flex; align-items: center; gap: 10px; padding: 8px 0; font-size: 14px; }
+  .sheet h3 { margin: 12px 0 2px; font-size: 12px; font-weight: 600; text-transform: uppercase;
+    letter-spacing: .08em; opacity: .6; }
+  .sheet .btns { display: flex; flex-wrap: wrap; gap: 8px; padding: 6px 0; }
+  .sheet .btns button, .sheet select { font: inherit; font-size: 14px; padding: 9px 12px; border-radius: 10px;
+    border: none; background: rgba(255,255,255,.16); color: #fff; }
+  .sheet select { width: 100%; }
+  .sheet select option { color: #000; }
+  /* choice chips built from <select class="chips"> */
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chips button { font: inherit; font-size: 13px; padding: 8px 11px; border-radius: 999px; border: none;
+    background: rgba(255,255,255,.14); color: #fff; cursor: pointer; }
+  .chips button[aria-pressed="true"] { background: #fff; color: #111; font-weight: 600; }
+  /* on/off switches */
+  input.sw { appearance: none; -webkit-appearance: none; width: 46px; height: 28px; flex: none;
+    border-radius: 999px; background: rgba(255,255,255,.25); position: relative; margin: 0;
+    cursor: pointer; transition: background .2s; }
+  input.sw::after { content: ""; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px;
+    border-radius: 50%; background: #fff; transition: transform .2s; box-shadow: 0 1px 3px rgba(0,0,0,.4); }
+  input.sw:checked { background: #4cd964; }
+  input.sw:checked::after { transform: translateX(18px); }
+  /* While a slider is being dragged everything else in the sheet goes clear,
+     so the picture can be seen. */
+  body.adjusting .sheet { background: transparent; box-shadow: none; }
+  body.adjusting .sheet * { visibility: hidden; }
+  body.adjusting .sheet .row.active, body.adjusting .sheet .row.active * { visibility: visible; }
+  body.adjusting .sheet .row.active { background: rgba(0,0,0,.45); border-radius: 12px; padding: 7px 10px; margin: 0 -10px; }
+  body.adjusting #rail { opacity: 0; }
+
+  /* Gallery mode: picture only; tap to bring up the hint buttons */
+  body.gallery #rail, body.gallery .sheet, body.gallery #faces { display: none; }
+  body.gallery { cursor: none; }
+  #galleryHint { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
+    display: flex; gap: 12px; padding: 10px; border-radius: 16px; background: rgba(0,0,0,.55);
+    transition: opacity .3s; z-index: 10; }
+  #galleryHint button { font: inherit; font-size: 16px; padding: 12px 18px; border-radius: 12px;
+    border: none; background: rgba(255,255,255,.18); color: #fff; }
+  #galleryHint.hide { opacity: 0; pointer-events: none; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="out"></canvas>
+  <div id="faces" hidden>Faces: 0</div>
+  <div id="galleryHint" class="hide">
+    <button id="ghShow">Show controls</button>
+    <button id="ghFull">Full screen</button>
+  </div>
+  <div id="status">Tap <b>&nbsp;Start&nbsp;</b> to turn on the camera, or <b>&nbsp;Photo&nbsp;</b> to use a picture.</div>
+</div>
+<video id="cam" playsinline muted></video>
+<input id="photoFile" type="file" accept="image/*" hidden>
+<div id="ui">
+<nav id="rail">
+  <button id="start" class="rb primary"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z" fill="currentColor"/></svg>Start</button>
+  <button id="flip" class="rb" disabled><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><path d="M9 13a3 3 0 0 1 5-2l1 1M15 14a3 3 0 0 1-5 2l-1-1"/></svg>Flip cam</button>
+  <button id="photo" class="rb"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M3 17l6-5 4 3 3-2 5 4"/></svg>Photo</button>
+  <div class="sep"></div>
+  <button id="rEffect" class="rb" data-sheet="sEffect"><svg viewBox="0 0 24 24"><circle cx="7" cy="7" r="2.2"/><circle cx="14" cy="7" r="1.6"/><circle cx="19" cy="7" r="1"/><circle cx="7" cy="14" r="1.6"/><circle cx="14" cy="14" r="2.2"/><circle cx="19" cy="14" r="1.6"/><circle cx="7" cy="20" r="1"/><circle cx="14" cy="20" r="1.6"/><circle cx="19" cy="20" r="2.2"/></svg>Effect</button>
+  <button id="rHsv" class="rb layer" data-sheet="sHsv" data-layer="hsvOn"><svg viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>Adjust</button>
+  <button id="rBg" class="rb layer" data-sheet="sBg" data-layer="bgOn"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 15l5-5 4 4 3-3 6 6"/></svg>Backdrop</button>
+  <button id="rLn" class="rb layer" data-sheet="sLn" data-layer="lnOn"><svg viewBox="0 0 24 24"><path d="M3 17l6-8 4 5 3-4 5 7"/><path d="M3 20l6-8 4 5 3-4 5 7" opacity=".45"/></svg>Raised</button>
+  <button id="rHr" class="rb layer" data-sheet="sHr" data-layer="hrOn"><svg viewBox="0 0 24 24"><path d="M6 21c-1-6 0-12 6-16 6 4 7 10 6 16"/><path d="M9 20c0-5 1-9 3-12M15 20c0-5-1-9-3-12"/></svg>Hair</button>
+  <button id="rOl" class="rb layer" data-sheet="sOl" data-layer="olOn"><svg viewBox="0 0 24 24"><path d="M12 3c4 0 7 3 7 7 0 5-4 8-7 11-3-3-7-6-7-11 0-4 3-7 7-7z"/></svg>Outline</button>
+  <button id="rWs" class="rb layer" data-sheet="sWs" data-layer="wsOn"><svg viewBox="0 0 24 24"><path d="M12 3s6 7 6 11a6 6 0 0 1-12 0c0-4 6-11 6-11z"/></svg>Wash</button>
+  <button id="rCol" class="rb" data-sheet="sCol"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="8" cy="10" r="1.3" fill="currentColor"/><circle cx="12" cy="7.5" r="1.3" fill="currentColor"/><circle cx="16" cy="10" r="1.3" fill="currentColor"/><path d="M12 21c-1.5 0-2-1-2-2s1-2 2-2h2a3 3 0 0 0 3-3"/></svg>Colours</button>
+  <div class="sep"></div>
+  <button id="rLooks" class="rb" data-sheet="sLooks"><svg viewBox="0 0 24 24"><path d="M6 3h12v18l-6-4-6 4z"/></svg>Looks</button>
+  <button id="rDisp" class="rb" data-sheet="sDisp"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>Display</button>
+  <button id="snap" class="rb" disabled><svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="4"/><path d="M4 8h3l2-3h6l2 3h3v11H4z"/></svg>Snapshot</button>
+  <button id="gallery" class="rb"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>Art mode</button>
+</nav>
+<section id="sEffect" class="sheet" hidden>
+  <header><h2>Effect</h2><button class="ib side" title="Move panel to other side" aria-label="Move panel to other side">⇄</button><button class="ib close" aria-label="Close">✕</button></header>
+    <div class="check"><button id="toggle" hidden aria-pressed="true"></button><input id="maskSw" type="checkbox" class="sw" checked> <span>Apply the effect</span></div>
+    <div class="row"><span class="lbl"><span>Style</span></span><select id="effect" class="chips" aria-label="Style"><option value="pixel">Pixelate</option><option value="cmyk">Colour dots</option><option value="mono">Black dots</option><option value="pop">Pop art</option></select></div>
+    <div class="row"><span class="lbl"><span>Where</span></span><select id="mode" class="chips" aria-label="Where"><option value="features">Eyes, nose, mouth</option><option value="face">Whole face</option><option value="all">Whole picture</option></select></div>
+    <label class="row"><span class="lbl"><span id="sizeLabel">Pixel size</span><span id="sizeVal" class="val">14</span></span><input id="size" type="range" min="4" max="40" value="14"></label>
+    <div class="dotsOnly"><h3>Dot depth</h3>
+    <label class="row"><span class="lbl"><span>Dot height</span><span class="val"></span></span><input id="dotH" type="range" min="0" max="100" value="0" data-fmt="pct1"></label>
+    <label class="row"><span class="lbl"><span>Dot shadow</span><span class="val"></span></span><input id="dotSh" type="range" min="0" max="100" value="0" data-fmt="pct1"></label>
+    <label class="row"><span class="lbl"><span>Float distance</span><span class="val"></span></span><input id="dotFl" type="range" min="0" max="100" value="35"></label>
+    </div>
+    <div class="pop" hidden><h3>Pop art shadows</h3>
+    <div class="row"><span class="lbl"><span>Shadows</span></span><select id="popShadow" class="chips" aria-label="Shadows"><option value="solid">Solid black</option><option value="dots">Black dots</option><option value="both">Dots + solid</option></select></div>
+    <label class="row"><span class="lbl"><span>Black dot amount</span><span class="val"></span></span><input id="popK" type="range" min="20" max="300" value="100" data-fmt="pct1"></label>
+    <label class="row"><span class="lbl"><span>Black level: face</span><span id="inkVal" class="val">70</span></span><input id="inkLevel" type="range" min="0" max="200" value="70"></label>
+    <label class="row"><span class="lbl"><span>Black level: background</span><span id="inkBgVal" class="val">70</span></span><input id="inkLevelBg" type="range" min="0" max="200" value="70"></label>
+    <div class="row"><span class="lbl"><span>Face level covers</span></span><select id="inkFaceArea" class="chips" aria-label="Face level covers"><option value="face">Face only</option><option value="person">Whole person</option></select></div>
+    </div>
+</section>
+<section id="sHsv" class="sheet" hidden>
+  <header><h2>Adjust</h2><input id="hsvOn" type="checkbox" class="sw" aria-label="Show Colour adjust"><button class="ib side" title="Move panel to other side" aria-label="Move panel to other side">⇄</button><button class="ib close" aria-label="Close">✕</button></header>
+    <p style="font-size:13px;opacity:.75;line-height:1.4;margin:0 0 4px">Changes the camera colours before every other layer is made. Outlines and face finding use the untouched camera.</p>
+    <label class="row"><span class="lbl"><span>Hue shift</span><span class="val"></span></span><input id="hsvH" type="range" min="-180" max="180" value="0" data-fmt="deg"></label>
+    <label class="row"><span class="lbl"><span>Saturation</span><span class="val"></span></span><input id="hsvS" type="range" min="0" max="300" value="100" data-fmt="pct1"></label>
+    <label class="row"><span class="lbl"><span>Brightness (value)</span><span class="val"></span></span><input id="hsvV" type="range" min="30" max="200" value="100" data-fmt="pct1"></label>
+    <label class="row"><span class="lbl"><span>Contrast</span><span class="val"></span></span><input id="hsvC" type="range" min="30" max="250" value="100" data-fmt="pct1"></label>
+    <div class="btns"><button id="hsvReset" type="button">Reset these</button></div>
+</section>
+<section id="sBg" class="sheet" hidden>
+  <header><h2>Backdrop</h2><input id="bgOn" type="checkbox" class="sw" checked aria-label="Show Backdrop"><button class="ib side" title="Move panel to other side" aria-label="Move panel to other side">⇄</button><button class="ib close" aria-label="Close">✕</button></header>
+    <div class="row"><span class="lbl"><span>Colours</span></span><select id="bgMode" class="chips" aria-label="Colours"><option value="pal">3 colours + tints</option><option value="orig">Original colours</option></select></div>
+    <label class="row"><span class="lbl"><span>Opacity</span><span class="val"></span></span><input id="bgOp" type="range" min="0" max="100" value="100" data-fmt="pct1"></label>
+    <label class="row"><span class="lbl"><span>Background blur</span><span class="val"></span></span><input id="bgSoft" type="range" min="0" max="40" value="0"></label>
+    <div class="row"><span class="lbl"><span>Blur</span></span><select id="bgSoftLn" class="chips" aria-label="Blur"><option value="flat">Dots &amp; colours</option><option value="lines">Lines too</option></select></div>
+    <p style="font-size:12px;opacity:.7;line-height:1.35;margin:-4px 0 4px">Blurs the finished background (dots, colour blocks) so dots and block edges go fuzzy. The person stays sharp. Works with the Backdrop on or off.</p>
+    <label class="row bgOrig"><span class="lbl"><span>Number of colours</span><span class="val"></span></span><input id="bgK" type="range" min="2" max="24" value="6"></label>
+    <label class="row"><span class="lbl"><span>Simplify</span><span class="val"></span></span><input id="bgBlur" type="range" min="0" max="24" value="10"></label>
+    <label class="row"><span class="lbl"><span>Pixel size</span><span class="val"></span></span><input id="bgPix" type="range" min="1" max="16" value="3"></label>
+    <label class="row bgPal"><span class="lbl"><span>Tint lightness</span><span class="val"></span></span><input id="bgTint" type="range" min="10" max="90" value="50"></label>
+    <label class="row bgPal"><span class="lbl"><span>Tint amount</span><span class="val"></span></span><input id="bgAmt" type="range" min="0" max="100" value="50"></label>
+    <label class="row"><span class="lbl"><span>Brightness</span><span class="val"></span></span><input id="bgShift" type="range" min="-50" max="50" value="0"></label>
+    <label class="row"><span class="lbl"><span>Cutout edge</span><span class="val"></span></span><input id="bgEdge" type="range" min="10" max="90" value="50"></label>
+    <div class="colours bgPal"><label>Dark<input id="bg1" type="color" value="#1d3557"></label><label>Mid<input id="bg2" type="color" value="#e63946"></label><label>Light<input id="bg3" type="color" value="#f4c95d"></label></div>
+</section>
+<section id="sLn" class="sheet" hidden>
+  <header><h2>Raised lines</h2><input id="lnOn" type="checkbox" class="sw" checked aria-label="Show Raised lines"><button class="ib side" title="Move panel to other side" aria-label="Move panel to other side">⇄</button><button class="ib close" aria-label="Close">✕</button></header>
+    <div class="row"><span class="lbl"><span>Follow</span></span><select id="lnSrc" class="chips" aria-label="Follow"><option value="blocks">Colour blocks</option><option value="silhouette">Silhouette</option><option value="edges">Strong edges</option></select></div>
+    <h3>Shape</h3>
+    <label class="row"><span class="lbl"><span>Amount</span><span class="val"></span></span><input id="lnAmt" type="range" min="1" max="200" value="10" data-fmt="pct"></label>
+    <label class="row"><span class="lbl"><span>Ignore short bits</span><span class="val"></span></span><input id="lnMin" type="range" min="0" max="400" value="120"></label>
+    <label class="row"><span class="lbl"><span>Simplify</span><span class="val"></span></span><input id="lnBlur" type="range" min="0" max="16" value="6"></label>
+    <label class="row"><span class="lbl"><span>Straighten</span><span class="val"></span></span><input id="lnStr" type="range" min="0" max="12" value="4"></label>
+    <label class="row"><span class="lbl"><span>Smooth</span><span class="val"></span></span><input id="lnSm" type="range" min="0" max="10" value="5"></label>
+    <label class="row"><span class="lbl"><span>Thickness</span><span class="val"></span></span><input id="lnW" type="range" min="0.4" max="6" value="2" step="0.1"></label>
+    <h3>Height &amp; shadow</h3>
+    <label class="row"><span class="lbl"><span>Bevel</span><span class="val"></span></span><input id="lnBev" type="range" min="1" max="12" value="4"></label>
+    <label class="row"><span class="lbl"><span>Height</span><span class="val"></span></span><input id="lnH" type="range" min="0" max="100" value="75"></label>
+    <label class="row"><span class="lbl"><span>Shadow distance</span><span class="val"></span></span><input id="lnSd" type="range" min="0" max="40" value="10"></label>
+    <label class="row"><span class="lbl"><span>Shadow softness</span><span class="val"></span></span><input id="lnSb" type="range" min="0" max="30" value="2"></label>
+    <label class="row"><span class="lbl"><span>Shadow darkness</span><span class="val"></span></span><input id="lnSa" type="range" min="0" max="100" value="65"></label>
+    <h3>Keep away from outlines</h3>
+    <label class="check"><input id="lnAvoid" type="checkbox" class="sw" checked> <span>Avoid outlines</span></label>
+    <label class="row"><span class="lbl"><span>Gap from outlines</span><span class="val"></span></span><input id="lnGap" type="range" min="0" max="40" value="8"></label>
+    <label class="row"><span class="lbl"><span>Overlap allowed</span><span class="val"></span></span><input id="lnOvl" type="range" min="0" max="100" value="50" data-fmt="pct1"></label>
+</section>
+<section id="sHr" class="sheet" hidden>
+  <header><h2>Hair</h2><input id="hrOn" type="checkbox" class="sw" aria-label="Show Hair"><button class="ib side" title="Move panel to other side" aria-label="Move panel to other side">⇄</button><button class="ib close" aria-label="Close">✕</button></header>
+    <p style="font-size:13px;opacity:.75;line-height:1.4;margin:0 0 4px">Turns the hair into an embossed relief. The hair finder loads the first time you switch this on.</p>
+    <div class="row"><span class="lbl"><span>Where</span></span><select id="hrArea" class="chips" aria-label="Where"><option value="hair">Hair</option><option value="person">Whole person</option><option value="all">Everywhere</option></select></div>
+    <div class="colours"><label>Shadow<input id="hrC1" type="color" value="#14203a"></label><label>Tint<input id="hrC2" type="color" value="#6a8fc8"></label><label>Light<input id="hrC3" type="color" value="#eef3fa"></label></div>
+    <label class="row"><span class="lbl"><span>Depth</span><span class="val"></span></span><input id="hrDepth" type="range" min="0" max="100" value="55"></label>
+    <label class="row"><span class="lbl"><span>Shine</span><span class="val"></span></span><input id="hrShine" type="range" min="0" max="100" value="60" data-fmt="pct1"></label>
+    <label class="row"><span class="lbl"><span>Texture smoothing</span><span class="val"></span></span><input id="hrBlur" type="range" min="0" max="6" value="0" step="0.5"></label>
+    <label class="row"><span class="lbl"><span>Darks to shadow</span><span class="val"></span></span><input id="hrDark" type="range" min="0" max="100" value="10" data-fmt="pct1"></label>
+    <label class="row"><span class="lbl"><span>Tint amount</span><span class="val"></span></span><input id="hrTint" type="range" min="0" max="100" value="70" data-fmt="pct1"></label>
+    <label class="row"><span class="lbl"><span>Raised edge</span><span class="val"></span></span><input id="hrRim" type="range" min="0" max="10" value="5"></label>
+    <label class="row"><span class="lbl"><span>Opacity</span><span class="val"></span></span><input id="hrOp" type="range" min="10" max="100" value="100" data-fmt="pct1"></label>
+</section>
+<section id="sOl" class="sheet" hidden>
+  <header><h2>Outlines</h2><input id="olOn" type="checkbox" class="sw" checked aria-label="Show Outlines"><button class="ib side" title="Move panel to other side" aria-label="Move panel to other side">⇄</button><button class="ib close" aria-label="Close">✕</button></header>
+    <div class="row"><span class="lbl"><span>Where</span></span><select id="olArea" class="chips" aria-label="Where"><option value="all">Everywhere</option><option value="person">Person</option><option value="bg">Background</option></select></div>
+    <div class="colours"><label>Colour<input id="olCol" type="color" value="#111111"></label></div>
+    <label class="row"><span class="lbl"><span>Thickness</span><span class="val"></span></span><input id="olW" type="range" min="1" max="12" value="3"></label>
+    <label class="row"><span class="lbl"><span>Detail</span><span class="val"></span></span><input id="olDet" type="range" min="1" max="100" value="50"></label>
+    <label class="row"><span class="lbl"><span>Smoothing</span><span class="val"></span></span><input id="olBlur" type="range" min="0" max="8" value="0"></label>
+    <label class="row"><span class="lbl"><span>Flow</span><span class="val"></span></span><input id="olSm" type="range" min="0" max="10" value="4"></label>
+    <label class="row"><span class="lbl"><span>Ignore short bits</span><span class="val"></span></span><input id="olMin" type="range" min="0" max="200" value="20"></label>
+    <label class="row"><span class="lbl"><span>Opacity</span><span class="val"></span></span><input id="olOp" type="range" min="10" max="100" value="100" data-fmt="pct1"></label>
+    <label class="check"><input id="olTop" type="checkbox" class="sw" checked> <span>Draw above the wash</span></label>
+</section>
+<section id="sWs" class="sheet" hidden>
+  <header><h2>Wash</h2><input id="wsOn" type="checkbox" class="sw" checked aria-label="Show Wash"><button class="ib side" title="Move panel to other side" aria-label="Move panel to other side">⇄</button><button class="ib close" aria-label="Close">✕</button></header>
+    <div class="colours"><label>Colour<input id="wsCol" type="color" value="#ff8a3d"></label></div>
+    <label class="row"><span class="lbl"><span>Strength</span><span class="val"></span></span><input id="wsAmt" type="range" min="0" max="100" value="20" data-fmt="pct1"></label>
+    <div class="row"><span class="lbl"><span>Blend</span></span><select id="wsMode" class="chips" aria-label="Blend"><option value="source-over">Normal</option><option value="multiply">Darken</option><option value="screen">Lighten</option><option value="overlay">Contrast</option><option value="color">Tint hues</option></select></div>
+</section>
+<section id="sCol" class="sheet" hidden>
+  <header><h2>Colours</h2><button class="ib side" title="Move panel to other side" aria-label="Move panel to other side">⇄</button><button class="ib close" aria-label="Close">✕</button></header>
+    <div class="row"><span class="lbl"><span>Palette</span></span><select id="palette" class="chips" aria-label="Palette"><option value="natural">True to life</option><option value="classic" selected>Classic</option><option value="comic">Comic</option><option value="neon">Neon</option><option value="news">Newspaper</option><option value="blueprint">Blueprint</option><option value="custom">Custom</option></select></div>
+    <label class="row"><span class="lbl"><span>Dot colour strength</span><span class="val"></span></span><input id="colSat" type="range" min="0" max="200" value="100" data-fmt="pct1"></label>
+    <h3>Dot inks</h3>
+    <div class="colours"><label>Ink 1<input id="colC" type="color" class="pal" value="#00a0e1"></label><label>Ink 2<input id="colM" type="color" class="pal" value="#e6007d"></label><label>Ink 3<input id="colY" type="color" class="pal" value="#ffe100"></label><label>Ink 4<input id="colK" type="color" class="pal" value="#1e1c1e"></label></div>
+    <h3>Other</h3>
+    <div class="colours"><label>Paper: face<input id="colPaper" type="color" class="pal" value="#f4efe2"></label><label>Paper: background<input id="colPaperBg" type="color" class="pal" value="#f4efe2"></label><label>Black ink<input id="colInk" type="color" class="pal" value="#121014"></label><label>Raised lines<input id="lnCol" type="color" class="pal" value="#ffffff"></label></div>
+    <div class="row"><span class="lbl"><span>Face paper covers</span></span><select id="paperArea" class="chips" aria-label="Face paper covers"><option value="person">Whole person</option><option value="face">Face only</option></select></div>
+</section>
+<section id="sLooks" class="sheet" hidden>
+  <header><h2>Saved looks</h2><button class="ib side" title="Move panel to other side" aria-label="Move panel to other side">⇄</button><button class="ib close" aria-label="Close">✕</button></header>
+    <div class="row"><select id="looks"><option value="">(choose a saved look)</option></select></div>
+    <div class="btns"><button id="lookSave">Save current as…</button><button id="lookDel">Delete look</button><button id="lookReset">Reset to defaults</button></div>
+</section>
+<section id="sDisp" class="sheet" hidden>
+  <header><h2>Display & wall mode</h2><button class="ib side" title="Move panel to other side" aria-label="Move panel to other side">⇄</button><button class="ib close" aria-label="Close">✕</button></header>
+    <div class="row"><span class="lbl"><span>Picture</span></span><select id="dispFit" class="chips" aria-label="Picture"><option value="fill">Fill screen</option><option value="fit">Show all</option></select></div>
+    <label class="row"><span class="lbl"><span>Zoom</span><span class="val"></span></span><input id="zoom" type="range" min="100" max="400" value="100" data-fmt="pct1"></label>
+    <label class="row"><span class="lbl"><span>Zoom left / right</span><span class="val"></span></span><input id="zoomX" type="range" min="-100" max="100" value="0"></label>
+    <label class="row"><span class="lbl"><span>Zoom up / down</span><span class="val"></span></span><input id="zoomY" type="range" min="-100" max="100" value="0"></label>
+    <h3>Speed</h3>
+    <label class="row"><span class="lbl"><span>Processing size</span><span class="val"></span></span><input id="rsScale" type="range" min="40" max="100" step="5" value="60" data-fmt="pct1"></label>
+    <label class="row"><span class="lbl"><span>Heavy layers update every</span><span class="val"></span></span><input id="heavyN" type="range" min="1" max="4" value="2" data-fmt="frames"></label>
+    <label class="check"><input id="perfShow" type="checkbox" class="sw" checked> <span>Show frame rate on screen</span></label>
+    <p style="font-size:13px;opacity:.75;line-height:1.4;margin:0">Processing size: the effects are worked out on a smaller picture and scaled up to fill the screen; 100% is full camera size (slowest, sharpest). Heavy layers (cut-out, hair, outlines, raised lines) can be refreshed every 2nd–4th frame and reuse the last result in between. In the timings, a layer that reads the picture back (like Background blur) also pays for drawing that the layers before it left unfinished.</p>
+    <pre id="perfTxt" style="font-size:12px;line-height:1.35;margin:6px 0 0;opacity:.85;white-space:pre-wrap">Start the camera to see timings.</pre>
+    <h3>Capture</h3>
+    <div class="row"><span class="lbl"><span>Mode</span></span><select id="capMode" class="chips" aria-label="Capture mode"><option value="live">Live video</option><option value="still">Still photo when eyes are in the box</option></select></div>
+    <label class="row"><span class="lbl"><span>Star spacing &amp; target size</span><span class="val"></span></span><input id="capBox" type="range" min="15" max="80" value="40" data-fmt="pct1"></label>
+    <label class="row"><span class="lbl"><span>Hold still for</span><span class="val"></span></span><input id="capHold" type="range" min="200" max="3000" step="100" value="800" data-fmt="ms"></label>
+    <label class="row"><span class="lbl"><span>Show the still for</span><span class="val"></span></span><input id="capShow" type="range" min="3" max="120" value="15" data-fmt="sec"></label>
+    <p style="font-size:13px;opacity:.75;line-height:1.4;margin:0">In still mode the screen shows the plain camera with two yellow stars. When someone holds their eyes on the stars, the app takes a still (kept in memory only, never saved) and shows it with all the effects, then goes back to the camera. The stars sit on the golden ratio: right of centre on a landscape screen, above centre on a portrait one.</p>
+    <h3>Cut-out shadow &amp; echo</h3>
+    <div class="row"><span class="lbl"><span>Shift applies to</span></span><select id="mTarget" class="chips" aria-label="Shift applies to"><option value="paper">Paper colours</option><option value="backdrop">Backdrop</option><option value="both">Paper + backdrop</option><option value="all">Everything</option></select></div>
+    <label class="row"><span class="lbl"><span>Cut-out offset left / right</span><span class="val"></span></span><input id="mOffX" type="range" min="-25" max="25" value="0"></label>
+    <label class="row"><span class="lbl"><span>Cut-out offset up / down</span><span class="val"></span></span><input id="mOffY" type="range" min="-25" max="25" value="0"></label>
+    <label class="row"><span class="lbl"><span>Cut-out delay</span><span class="val"></span></span><input id="mDelay" type="range" min="0" max="2000" step="50" value="0" data-fmt="ms"></label>
+    <label class="row"><span class="lbl"><span>Trail</span><span class="val"></span></span><input id="mTrail" type="range" min="0" max="100" value="0" data-fmt="pct1"></label>
+    <p style="font-size:13px;opacity:.75;line-height:1.4;margin:0">Offset and delay shift the face/background split for the chosen layers, leaving a coloured shadow beside you even when still. Blur, hair and outlines keep the true cut-out unless you pick Everything. Cut-out delay makes the backdrop and other cut-out layers lag behind you. Trail leaves fading afterimages when you move.</p>
+    <label class="check"><input id="dispAuto" type="checkbox" class="sw" checked> <span>Start camera automatically</span></label>
+    <label class="check"><input id="dispGal" type="checkbox" class="sw"> <span>Open in art mode</span></label>
+    <label class="check"><input id="dispWake" type="checkbox" class="sw" checked> <span>Keep screen on</span></label>
+    <label class="check"><input id="dispIdle" type="checkbox" class="sw" checked> <span>Fade buttons when not in use</span></label>
+    <p style="font-size:13px;opacity:.75;line-height:1.4">Art mode hides all buttons and goes full screen. Tap the picture to get the buttons back.</p>
+    <h3>App version</h3>
+    <p style="font-size:13px;opacity:.75;line-height:1.4;margin:0">This copy: <b id="verNow"></b> <span id="verNew"></span></p>
+    <div class="btns"><button id="verReload" type="button">Reload app</button></div>
+</section>
+</div>
+<script type="module">
+import { FaceLandmarker, ImageSegmenter, FilesetResolver } from
+  "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
+
+const WASM = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm";
+const APP_VERSION = "fast-2026-12-09a";   // bump on every release
+// This is the fast copy: it keeps its own settings (fpcf-*). On its first run
+// it starts from the original app's settings, looks and photo.
+try {
+  if (!localStorage.getItem("fpcf-imported")) {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k.startsWith("fpc-") && localStorage.getItem("fpcf-" + k.slice(4)) === null)
+        localStorage.setItem("fpcf-" + k.slice(4), localStorage.getItem(k));
+    }
+    localStorage.setItem("fpcf-imported", "1");
+  }
+} catch {}
+
+// Version check: fetch the page fresh (skipping every cache) and compare.
+document.getElementById("verNow").textContent = APP_VERSION;
+async function latestVersion() {
+  const r = await fetch("./?v=" + Date.now(), { cache: "no-store" });
+  const m = (await r.text()).match(/APP_VERSION = "([^"]+)"/);
+  return m && m[1];
+}
+async function checkUpdate() {
+  try {
+    const v = await latestVersion();
+    if (v && v !== APP_VERSION) {
+      document.getElementById("verNew").textContent = "· newer version " + v + " available";
+      document.getElementById("verReload").textContent = "Update now";
+    } else document.getElementById("verNew").textContent = "· up to date";
+  } catch { document.getElementById("verNew").textContent = ""; }
+}
+document.getElementById("verReload").onclick = async () => {
+  // Refill the browser cache with the newest page, then reload onto it.
+  try { await fetch("./", { cache: "reload" }); } catch {}
+  location.reload();
+};
+setTimeout(checkUpdate, 4000);
+const HAIR_MODEL = "https://storage.googleapis.com/mediapipe-models/image_segmenter/hair_segmenter/float32/latest/hair_segmenter.tflite";
+const SEG_MODEL = "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite";
+const MODEL = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task";
+
+const $ = id => document.getElementById(id);
+const video = $("cam"), out = $("out"), ctx = out.getContext("2d");
+const statusEl = $("status"), facesEl = $("faces");
+const tmp = document.createElement("canvas"), tctx = tmp.getContext("2d");
+
+// Landmark index sets for each feature (from the library's connection lists).
+const idx = conns => [...new Set(conns.flatMap(c => [c.start, c.end]))];
+const NOSE = [1, 2, 4, 5, 6, 19, 45, 48, 64, 94, 97, 98, 115, 168, 195, 197, 220,
+              275, 278, 294, 326, 327, 344, 440];
+const FEATURES = [
+  idx(FaceLandmarker.FACE_LANDMARKS_LEFT_EYE),
+  idx(FaceLandmarker.FACE_LANDMARKS_RIGHT_EYE),
+  idx(FaceLandmarker.FACE_LANDMARKS_LEFT_EYEBROW),
+  idx(FaceLandmarker.FACE_LANDMARKS_RIGHT_EYEBROW),
+  NOSE,
+  idx(FaceLandmarker.FACE_LANDMARKS_LIPS),
+];
+const FACE = [idx(FaceLandmarker.FACE_LANDMARKS_FACE_OVAL)];
+
+let segmenter = null, personMask = null;   // latest person mask {data, w, h}
+let landmarker = null, stream = null, facing = localStorage.getItem("fpcf-facing") || "user", maskOn = true, running = false;
+let lastTime = -1;
+// Processing size (0.4–1): every layer works on a picture this much smaller
+// than the camera. Settings measured in pixels are scaled to match, so dots,
+// lines and blocks keep the same size on screen.
+let RS = 1, frameNo = 0;
+const px = id => +$(id).value * RS;
+// Heavy layers refresh only every Nth frame and redraw their last result in between.
+let snapReq = false;   // a snapshot is rendered once at full size
+const heavyNow = () => snapReq || frameNo % +$("heavyN").value === 0;
+
+// Frame rate and time per layer (7): each layer's milliseconds this frame are
+// added up, then smoothed over recent frames.
+const perf = {}, perfFrame = {};
+let perfT = 0, fps = 0, lastFrameT = 0, perfShownAt = 0;
+const pStart = () => { perfT = performance.now(); for (const k in perfFrame) perfFrame[k] = 0; };
+function pMark(name) { const t = performance.now(); perfFrame[name] = (perfFrame[name] || 0) + t - perfT; perfT = t; }
+function pCommit() {
+  for (const k in perfFrame) perf[k] = perf[k] === undefined ? perfFrame[k] : perf[k] * 0.92 + perfFrame[k] * 0.08;
+  const t = performance.now();
+  if (lastFrameT) { const dt = t - lastFrameT; fps = fps ? fps * 0.92 + (1000 / dt) * 0.08 : 1000 / dt; }
+  lastFrameT = t;
+  if (t - perfShownAt < 500) return;
+  perfShownAt = t;
+  if ($("perfShow").checked) facesEl.textContent = "Faces: " + lastFaces.length + " · " + fps.toFixed(0) + " fps";
+  if ($("sDisp").hidden) return;
+  const rows = Object.entries(perf).filter(([, v]) => v >= 0.05).sort((a, b) => b[1] - a[1]);
+  const tot = rows.reduce((a, [, v]) => a + v, 0);
+  $("perfTxt").textContent = `${fps.toFixed(1)} fps · picture ${out.width}×${out.height}\n` +
+    rows.map(([k, v]) => `${v.toFixed(1).padStart(6)} ms  ${k}`).join("\n") +
+    `\n${tot.toFixed(1).padStart(6)} ms  total per frame`;
+}
+
+// Cheap soft shadow (3, 4): the shape is drawn small, blurred small, then
+// scaled up under the real thing, instead of blurring at full size.
+const shA = document.createElement("canvas"), shActx = shA.getContext("2d");
+const shB = document.createElement("canvas"), shBctx = shB.getContext("2d");
+function cheapShadow(draw, x, y, w, h, dx, dy, blur, alpha) {
+  if (alpha <= 0) return;
+  const f = Math.max(2, Math.min(6, blur / 1.5));
+  const pad = Math.ceil(blur / f * 1.5) + 2;
+  const sw = Math.max(1, Math.round(w / f)) + 2 * pad, sh = Math.max(1, Math.round(h / f)) + 2 * pad;
+  if (shA.width !== sw || shA.height !== sh) { shA.width = sw; shA.height = sh; shB.width = sw; shB.height = sh; }
+  else { shActx.clearRect(0, 0, sw, sh); shBctx.clearRect(0, 0, sw, sh); }
+  shActx.setTransform(1 / f, 0, 0, 1 / f, pad - x / f, pad - y / f);
+  shActx.imageSmoothingEnabled = true;
+  draw(shActx);
+  shActx.setTransform(1, 0, 0, 1, 0, 0);
+  shActx.globalCompositeOperation = "source-in";
+  shActx.fillStyle = "#000"; shActx.fillRect(0, 0, sw, sh);
+  shActx.globalCompositeOperation = "source-over";
+  shBctx.filter = blur > 0.3 ? `blur(${(blur / 2 / f).toFixed(2)}px)` : "none";
+  shBctx.drawImage(shA, 0, 0);
+  shBctx.filter = "none";
+  ctx.save();
+  ctx.globalCompositeOperation = "source-over";
+  ctx.globalAlpha = Math.min(1, alpha);
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(shB, x + dx - pad * f, y + dy - pad * f, sw * f, sh * f);
+  ctx.restore();
+}
+
+function setStatus(msg) {
+  statusEl.innerHTML = msg || "";
+  statusEl.classList.toggle("hidden", !msg);
+}
+
+async function loadModel() {
+  setStatus("Loading face model…");
+  const files = await FilesetResolver.forVisionTasks(WASM);
+  const opts = delegate => ({
+    baseOptions: { modelAssetPath: MODEL, delegate },
+    runningMode: "VIDEO",
+    numFaces: 4,
+  });
+  try {
+    landmarker = await FaceLandmarker.createFromOptions(files, opts("GPU"));
+  } catch (e) {
+    console.warn("GPU unavailable, using CPU", e);
+    landmarker = await FaceLandmarker.createFromOptions(files, opts("CPU"));
+  }
+  // Person/background cutout model (small; runs on the CPU).
+  try {
+    segmenter = await ImageSegmenter.createFromOptions(files, {
+      baseOptions: { modelAssetPath: SEG_MODEL, delegate: "CPU" },
+      runningMode: "VIDEO", outputConfidenceMasks: true, outputCategoryMask: false,
+    });
+  } catch (e) { console.warn("Background cutout unavailable", e); }
+}
+
+let restartTimer = null;
+function scheduleRestart() {
+  if (restartTimer || srcMode === "photo") return;
+  setStatus("Camera lost, reconnecting…");
+  restartTimer = setTimeout(async () => {
+    restartTimer = null;
+    try { await startCamera(); } catch (e) { console.warn(e); scheduleRestart(); }
+  }, 3000);
+}
+
+// Photo instead of camera (for working on a PC without one). The picture is
+// painted into a canvas whose stream feeds the same <video>, so every layer,
+// the face finder and the person cutout work exactly as with the camera.
+// It is kept only in this browser (localStorage), never uploaded.
+let srcMode = localStorage.getItem("fpcf-src") || "camera", photoTimer = null;
+function loadImage(url) {
+  return new Promise((ok, bad) => { const im = new Image(); im.onload = () => ok(im); im.onerror = () => bad(new Error("Couldn't open that picture")); im.src = url; });
+}
+async function startPhoto() {
+  const url = localStorage.getItem("fpcf-photo");
+  if (!url) throw new Error("No photo chosen yet");
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  clearInterval(photoTimer);
+  const im = await loadImage(url);
+  const pc = document.createElement("canvas"), pctx = pc.getContext("2d");
+  pc.width = im.naturalWidth & ~1; pc.height = im.naturalHeight & ~1;
+  const paint = () => pctx.drawImage(im, 0, 0, pc.width, pc.height);
+  paint(); photoTimer = setInterval(paint, 100);   // keep frames coming
+  stream = pc.captureStream(10);
+  video.srcObject = stream;
+  await video.play();
+  out.width = video.videoWidth; out.height = video.videoHeight;
+  out.classList.remove("mirror");
+  setStatus(""); facesEl.hidden = false;
+  $("flip").innerHTML = $("flip").innerHTML.replace(/Flip cam|Camera/, "Camera");
+}
+async function startSource() {
+  if (srcMode === "photo" && localStorage.getItem("fpcf-photo")) return startPhoto();
+  srcMode = "camera";
+  return startCamera();
+}
+// Shrink to at most 1280px so it fits in browser storage.
+async function storePhoto(file) {
+  const im = await loadImage(URL.createObjectURL(file));
+  const sc = Math.min(1, 1280 / Math.max(im.naturalWidth, im.naturalHeight));
+  const c = document.createElement("canvas");
+  c.width = Math.round(im.naturalWidth * sc); c.height = Math.round(im.naturalHeight * sc);
+  c.getContext("2d").drawImage(im, 0, 0, c.width, c.height);
+  localStorage.setItem("fpcf-photo", c.toDataURL("image/jpeg", 0.9));
+}
+async function usePhotoFile(file) {
+  if (!file || !file.type.startsWith("image/")) return;
+  try {
+    await storePhoto(file);
+    srcMode = "photo"; localStorage.setItem("fpcf-src", "photo");
+    if (running) await startPhoto(); else await startAll();
+  } catch (e) { setStatus("Couldn't use that photo: " + (e.message || e)); }
+}
+
+async function startCamera() {
+  clearInterval(photoTimer);
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  setStatus("Starting camera…");
+  stream = await navigator.mediaDevices.getUserMedia({
+    audio: false,
+    video: { facingMode: facing, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30, max: 30 } },
+  });
+  video.srcObject = stream;
+  // If the camera drops out (e.g. another app grabbed it), try again shortly.
+  stream.getVideoTracks()[0].addEventListener("ended", scheduleRestart);
+  await video.play();
+  out.width = video.videoWidth;
+  out.height = video.videoHeight;
+  out.classList.toggle("mirror", facing === "user");
+  setStatus("");
+  facesEl.hidden = false;
+  $("flip").innerHTML = $("flip").innerHTML.replace("Camera", "Flip cam");
+}
+
+// Pixelate one rectangular region of the output canvas.
+function pixelate(x, y, w, h, block) {
+  x = Math.max(0, Math.floor(x)); y = Math.max(0, Math.floor(y));
+  w = Math.min(out.width - x, Math.ceil(w)); h = Math.min(out.height - y, Math.ceil(h));
+  if (w <= 0 || h <= 0) return;
+  const sw = Math.max(1, Math.round(w / block)), sh = Math.max(1, Math.round(h / block));
+  tmp.width = sw; tmp.height = sh;
+  tctx.imageSmoothingEnabled = true;
+  tctx.drawImage(camSrc, x, y, w, h, 0, 0, sw, sh);
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(tmp, 0, 0, sw, sh, x, y, w, h);
+}
+
+// Printed halftone: round ink dots on rotated screens, sized by how much ink
+// each spot needs. Colour uses CMYK at classic print angles; black uses one screen.
+// Colours come from the Colours panel. On light paper dots are ink (multiplied:
+// they darken). On dark paper dots are light (screened: they brighten), and
+// inks 1-3 follow red/green/blue with ink 4 carrying the whites.
+const INKS = {
+  c: { picker: "colC", angle: 15 },
+  m: { picker: "colM", angle: 75 },
+  y: { picker: "colY", angle: 0 },
+  k: { picker: "colK", angle: 45 },
+};
+const hexRGB = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+const darkPaper = () => {
+  const [r, g, b] = hexRGB($("colPaper").value);
+  return 0.299 * r + 0.587 * g + 0.114 * b < 110;
+};
+const PALETTES = {
+  // Ideal process inks on white paper: multiplied together they rebuild the
+  // camera's own colours instead of tinting them.
+  natural:   { colC: "#00ffff", colM: "#ff00ff", colY: "#ffff00", colK: "#141414",
+               colPaper: "#ffffff", colPaperBg: "#ffffff", colInk: "#121014", lnCol: "#ffffff" },
+  classic:   { colC: "#00a0e1", colM: "#e6007d", colY: "#ffe100", colK: "#1e1c1e",
+               colPaper: "#f4efe2", colPaperBg: "#f4efe2", colInk: "#121014", lnCol: "#ffffff" },
+  comic:     { colC: "#1f5fbf", colM: "#e2231a", colY: "#ffd400", colK: "#151515",
+               colPaper: "#fbf3dc", colPaperBg: "#fbf3dc", colInk: "#111111", lnCol: "#ffffff" },
+  neon:      { colC: "#ff2bd6", colM: "#39ff14", colY: "#00b3ff", colK: "#ffffff",
+               colPaper: "#0b0614", colPaperBg: "#0b0614", colInk: "#1a0033", lnCol: "#ff2bd6" },
+  news:      { colC: "#5f8a8f", colM: "#b5536a", colY: "#d9b84a", colK: "#3b2a1e",
+               colPaper: "#e9dcb5", colPaperBg: "#e9dcb5", colInk: "#2b1d14", lnCol: "#f3e7c9" },
+  blueprint: { colC: "#7fd3ff", colM: "#b8f0ff", colY: "#4fa8ff", colK: "#ffffff",
+               colPaper: "#0d2c5e", colPaperBg: "#0d2c5e", colInk: "#06183a", lnCol: "#e8f4ff" },
+};
+// Paper behind the dots: the face (or whole person) can have a different
+// paper colour from the background.
+const paperCv = document.createElement("canvas"), pctx2 = paperCv.getContext("2d");
+let areaMaskCv = null, areaMaskAt = -1;
+// Alpha mask of the "face" area for the whole frame (person cutout or face ovals).
+function faceAreaMask(kind) {
+  if (areaMaskAt === lastTime + kind && areaMaskCv) return areaMaskCv;
+  const W = out.width, H = out.height, sc = Math.min(1, 640 / Math.max(W, H));
+  const c = areaMaskCv || (areaMaskCv = document.createElement("canvas")), cx = c.getContext("2d");
+  c.width = Math.round(W * sc); c.height = Math.round(H * sc);
+  cx.clearRect(0, 0, c.width, c.height);
+  if (kind === "person") {
+    if (!personMask) return null;
+    cx.imageSmoothingEnabled = true; cx.filter = "blur(1px)";
+    cx.drawImage(maskCanvas(maskFor("paper")), 0, 0, c.width, c.height);
+    cx.filter = "none";
+  } else {
+    cx.fillStyle = "#fff";
+    for (const pts of lastFaces) {
+      cx.beginPath();
+      const sh = maskFor("paper") !== personMask;
+      const ox = sh ? +$("mOffX").value / 100 * c.width * (out.classList.contains("mirror") ? -1 : 1) : 0;
+      const oy = sh ? +$("mOffY").value / 100 * c.height : 0;
+      FACE_LOOP.forEach((k, q) => { const px = pts[k].x * c.width + ox, py = pts[k].y * c.height + oy; q ? cx.lineTo(px, py) : cx.moveTo(px, py); });
+      cx.closePath(); cx.fill();
+    }
+  }
+  areaMaskAt = lastTime + kind;
+  return c;
+}
+function paperFill(x, y, w, h) {
+  const face = $("colPaper").value, bg = $("colPaperBg").value;
+  const m = face !== bg ? faceAreaMask($("paperArea").value) : null;
+  ctx.fillStyle = m ? bg : face; ctx.fillRect(x, y, w, h);
+  if (!m) return;
+  paperCv.width = w; paperCv.height = h;
+  const sx = m.width / out.width;
+  pctx2.imageSmoothingEnabled = true;
+  pctx2.drawImage(m, x * sx, y * sx, w * sx, h * sx, 0, 0, w, h);
+  pctx2.globalCompositeOperation = "source-in";
+  pctx2.fillStyle = face; pctx2.fillRect(0, 0, w, h);
+  pctx2.globalCompositeOperation = "source-over";
+  ctx.drawImage(paperCv, x, y);
+}
+// Dot depth: a shaded ball (light top-left, dark bottom-right, mid-grey
+// centre) laid over each dot with "overlay", so dots look domed. Cached.
+let ballCv = null, ballFlip = 0;
+function ballSprite(fx) {
+  if (ballCv && ballFlip === fx) return ballCv;
+  const S = 64, c = ballCv || (ballCv = document.createElement("canvas")); ballFlip = fx;
+  c.width = c.height = S;
+  const g = c.getContext("2d");
+  g.clearRect(0, 0, S, S);
+  const gr = g.createRadialGradient(S * (0.5 - 0.18 * fx), S * 0.32, S * 0.02, S / 2, S / 2, S / 2);
+  gr.addColorStop(0, "#ffffff"); gr.addColorStop(0.22, "#c8c8c8"); gr.addColorStop(0.5, "#8a8a8a"); gr.addColorStop(0.85, "#707070"); gr.addColorStop(1, "#4a4a4a");
+  g.fillStyle = gr; g.beginPath(); g.arc(S / 2, S / 2, S / 2, 0, Math.PI * 2); g.fill();
+  return c;
+}
+// One shading tile per ink screen and dot-size group: a dome lit from the
+// top-left (as seen on screen) sized for that group, rotated to the screen angle.
+const DOME_N = 8, DOME_S = 64, domeCache = {};
+function domePattern(ch, b, fx) {
+  const key = ch + b + fx;
+  if (domeCache[key]) return domeCache[key];
+  const S = DOME_S, c = document.createElement("canvas"); c.width = c.height = S;
+  const g = c.getContext("2d"), r = S * 0.6 * (b + 0.5) / DOME_N;   // tile = one dot spacing
+  const a = INKS[ch].angle * Math.PI / 180, ox = -0.36 * r * fx, oy = -0.36 * r;
+  const hx = ox * Math.cos(a) + oy * Math.sin(a), hy = -ox * Math.sin(a) + oy * Math.cos(a);
+  const gr = g.createRadialGradient(S / 2 + hx, S / 2 + hy, r * 0.04, S / 2, S / 2, r);
+  gr.addColorStop(0, "#ffffff"); gr.addColorStop(0.22, "#c8c8c8"); gr.addColorStop(0.5, "#8a8a8a"); gr.addColorStop(0.85, "#707070"); gr.addColorStop(1, "#4a4a4a");
+  g.fillStyle = gr; g.fillRect(0, 0, S, S);
+  return domeCache[key] = ctx.createPattern(c, "repeat");
+}
+const shadeCv = document.createElement("canvas"), shadeCtx = shadeCv.getContext("2d");
+function halftone(x, y, w, h, dot, colour, pop = false) {
+  x = Math.max(0, Math.floor(x)); y = Math.max(0, Math.floor(y));
+  w = Math.min(out.width - x, Math.ceil(w)); h = Math.min(out.height - y, Math.ceil(h));
+  if (w <= 0 || h <= 0) return;
+  // Sample a reduced copy of the clean frame: a few samples per dot is plenty.
+  const f = Math.max(1, dot / 3);
+  const sw = Math.max(1, Math.ceil(w / f)), sh = Math.max(1, Math.ceil(h / f));
+  tmp.width = sw; tmp.height = sh;
+  tctx.imageSmoothingEnabled = true;
+  const sat = +$("colSat").value / 100;
+  tctx.filter = pop ? `saturate(${(1.8 * sat).toFixed(2)}) contrast(1.15)`   // punchier pop colours
+                    : `saturate(${sat.toFixed(2)})`;
+  tctx.drawImage(camSrc, x, y, w, h, 0, 0, sw, sh);
+  tctx.filter = "none";
+  const px = tctx.getImageData(0, 0, sw, sh).data;
+  const dark = darkPaper();
+  const ink = (sx, sy, ch) => {
+    const i = (Math.min(sh - 1, Math.max(0, sy | 0)) * sw + Math.min(sw - 1, Math.max(0, sx | 0))) * 4;
+    const r = px[i] / 255, g = px[i + 1] / 255, b = px[i + 2] / 255;
+    if (dark) {                       // dots are light on dark paper
+      if (!colour) return 0.299 * r + 0.587 * g + 0.114 * b;
+      const wt = Math.min(r, g, b);
+      if (ch === "k") return wt;
+      return (ch === "c" ? r : ch === "m" ? g : b) - wt;
+    }
+    if (!colour) return 1 - (0.299 * r + 0.587 * g + 0.114 * b);
+    const k = 1 - Math.max(r, g, b);
+    if (ch === "k") return k;
+    if (k >= 1) return 0;
+    const v = ch === "c" ? r : ch === "m" ? g : b;
+    return (1 - v - k) / (1 - k);
+  };
+
+  ctx.save();
+  ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
+  paperFill(x, y, w, h);
+  ctx.globalCompositeOperation = dark ? "screen" : "multiply";
+  const cx = x + w / 2, cy = y + h / 2, R = Math.hypot(w, h) / 2 + dot;
+  const maxR = dot * 0.6;             // dot area ~ ink amount; near-solid at full ink
+  // Floating dots: each ink casts a soft shadow down-right (as seen on screen).
+  const dH = +$("dotH").value / 100, dS = +$("dotSh").value / 100;
+  const fx = out.classList.contains("mirror") ? -1 : 1;
+  const paths = [];
+  const domes = dH > 0 ? [] : null;   // [channel, bucket, path]: dots grouped by size
+  // In pop art the black ink layer on top does the darks, so the dots skip black.
+  // Pop art on light paper leaves the darks to the black ink layer.
+  const popDots = pop && $("popShadow").value !== "solid", kStart = Math.min(0.85, Math.max(0.1, 0.6 - 0.25 * (+$("popK").value / 100 - 1)));
+  for (const ch of pop && !dark && !popDots ? ["c", "m", "y"] : colour ? ["c", "m", "y", "k"] : ["k"]) {
+    const a = INKS[ch].angle * Math.PI / 180, cos = Math.cos(a), sin = Math.sin(a);
+    const path = new Path2D();
+    paths.push([$(INKS[ch].picker).value, path]);
+    const bk = domes ? [] : null;
+    for (let v = -R; v <= R; v += dot) {
+      for (let u = -R; u <= R; u += dot) {
+        const qx = cx + u * cos - v * sin, qy = cy + u * sin + v * cos;
+        if (qx < x - dot || qx > x + w + dot || qy < y - dot || qy > y + h + dot) continue;
+        let amt = ink((qx - x) / f, (qy - y) / f, ch);
+        // black dots only in the shadows: nothing until the picture is dark
+        // enough, then growing quickly to full black
+        if (ch === "k" && popDots) amt = Math.min(1, Math.max(0, (amt - kStart) / (1 - kStart) * 1.4));
+        if (amt < 0.03) continue;
+        const r = maxR * Math.sqrt(amt);  // dot area tracks ink amount
+        path.moveTo(qx + r, qy);
+        path.arc(qx, qy, r, 0, Math.PI * 2);
+        if (bk && r > 1) {
+          const b = Math.min(DOME_N - 1, (Math.sqrt(amt) * DOME_N) | 0);
+          const bp = bk[b] || (bk[b] = new Path2D());
+          bp.moveTo(qx + r, qy); bp.arc(qx, qy, r, 0, Math.PI * 2);
+        }
+      }
+    }
+    if (bk) bk.forEach((bp, b) => bp && domes.push([ch, b, bp]));
+  }
+  // Floating dots: one soft shadow for all the dots, down-right as seen on screen.
+  if (dS > 0) {
+    const dist = dot * (0.05 + +$("dotFl").value / 100 * 0.45);
+    cheapShadow(c => { for (const [, pth] of paths) c.fill(pth); }, x, y, w, h, dist * fx, dist, dist * 0.9, dS * 0.75);
+  }
+  for (const [col, pth] of paths) { ctx.fillStyle = col; ctx.fill(pth); }
+  if (domes && domes.length) {
+    // Shade every dot like a little dome, then overlay that onto the dots.
+    // Instead of one picture per dot, dots of a similar size share a shading
+    // pattern lined up with their screen, so each group is a single fill.
+    // The shading is a smooth gradient, so half resolution is plenty.
+    const hs = 0.5, sw2 = Math.ceil(w * hs), sh2 = Math.ceil(h * hs);
+    if (shadeCv.width !== sw2 || shadeCv.height !== sh2) { shadeCv.width = sw2; shadeCv.height = sh2; }
+    else shadeCtx.clearRect(0, 0, sw2, sh2);
+    for (const [ch, b, bp] of domes) {
+      const pat = domePattern(ch, b, fx);
+      pat.setTransform(new DOMMatrix().translate(cx - x, cy - y).rotate(INKS[ch].angle)
+        .translate(-R, -R).scale(dot / DOME_S).translate(-DOME_S / 2, -DOME_S / 2));
+      shadeCtx.setTransform(hs, 0, 0, hs, -x * hs, -y * hs);
+      shadeCtx.fillStyle = pat; shadeCtx.fill(bp);
+      shadeCtx.setTransform(1, 0, 0, 1, 0, 0);
+    }
+    ctx.globalCompositeOperation = "overlay";
+    ctx.globalAlpha = dH;
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(shadeCv, x, y, sw2 / hs, sh2 / hs);
+  }
+  ctx.restore();
+}
+
+// Black ink layer: solid black where the picture is dark (and along edges if
+// outlines are on), fully transparent everywhere else, drawn over the dots.
+const inkCv = document.createElement("canvas");
+const ictx = inkCv.getContext("2d", { willReadFrequently: true });
+// Face outline as an ordered loop of landmark indices (for the face-only area).
+let lastFaces = [];
+const FACE_LOOP = (() => {
+  const nxt = new Map();
+  for (const c of FaceLandmarker.FACE_LANDMARKS_FACE_OVAL) nxt.set(c.start, c.end);
+  const start = FaceLandmarker.FACE_LANDMARKS_FACE_OVAL[0].start, loop = [start];
+  for (let k = nxt.get(start); k !== undefined && k !== start && loop.length < 100; k = nxt.get(k)) loop.push(k);
+  return loop;
+})();
+const areaCv = document.createElement("canvas");
+const actx = areaCv.getContext("2d", { willReadFrequently: true });
+
+function inkLayer(x, y, w, h) {
+  x = Math.max(0, Math.floor(x)); y = Math.max(0, Math.floor(y));
+  w = Math.min(out.width - x, Math.ceil(w)); h = Math.min(out.height - y, Math.ceil(h));
+  if (w <= 0 || h <= 0) return;
+  // Raw camera frame (no effects), lightly blurred to smooth out camera noise.
+  const sc = Math.min(1, 720 / Math.max(w, h));   // work at up to 720px for speed
+  const iw = Math.max(1, Math.round(w * sc)), ih = Math.max(1, Math.round(h * sc));
+  inkCv.width = iw; inkCv.height = ih;
+  ictx.filter = "blur(1px)";
+  ictx.drawImage(camSrc, x, y, w, h, 0, 0, iw, ih);
+  ictx.filter = "none";
+  const img = ictx.getImageData(0, 0, iw, ih), d = img.data;
+  const n = iw * ih, L = new Float32Array(n);
+  for (let i = 0, j = 0; i < n; i++, j += 4)
+    L[i] = 0.299 * d[j] + 0.587 * d[j + 1] + 0.114 * d[j + 2];
+  // Which pixels count as "face" (they use the face level; the rest use the
+  // background level)? Either the face outline from the face tracker, or the
+  // whole person from the cutout model.
+  const thrFace = +$("inkLevel").value, thrBg = +$("inkLevelBg").value;
+  let faceA = null;
+  if (thrFace !== thrBg) {
+    areaCv.width = iw; areaCv.height = ih;
+    actx.clearRect(0, 0, iw, ih);
+    actx.fillStyle = "#fff";
+    if ($("inkFaceArea").value === "person" && personMask) {
+      const pm = personMask, im2 = actx.createImageData(iw, ih), a2 = im2.data;
+      for (let yy = 0; yy < ih; yy++) {
+        const my = Math.min(pm.h - 1, (((y + yy / sc) / out.height) * pm.h) | 0);
+        for (let xx = 0; xx < iw; xx++) {
+          const mx = Math.min(pm.w - 1, (((x + xx / sc) / out.width) * pm.w) | 0);
+          if (pm.data[my * pm.w + mx] >= 0.5) a2[(yy * iw + xx) * 4 + 3] = 255;
+        }
+      }
+      actx.putImageData(im2, 0, 0);
+    } else {
+      for (const pts of lastFaces) {
+        actx.beginPath();
+        FACE_LOOP.forEach((k, q) => {
+          const px = (pts[k].x * out.width - x) * sc, py = (pts[k].y * out.height - y) * sc;
+          q ? actx.lineTo(px, py) : actx.moveTo(px, py);
+        });
+        actx.closePath(); actx.fill();
+      }
+    }
+    faceA = actx.getImageData(0, 0, iw, ih).data;
+  }
+  const [ir, ig, ib] = hexRGB($("colInk").value);
+  for (let yy = 0, i = 0; yy < ih; yy++) {
+    for (let xx = 0; xx < iw; xx++, i++) {
+      const thr = faceA ? (faceA[i * 4 + 3] > 127 ? thrFace : thrBg) : thrFace;
+      const on = L[i] < thr;
+      const j = i * 4;
+      d[j] = ir; d[j + 1] = ig; d[j + 2] = ib; d[j + 3] = on ? 255 : 0;
+    }
+  }
+  ictx.putImageData(img, 0, 0);
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(inkCv, 0, 0, iw, ih, x, y, w, h);
+}
+
+function applyEffect(x, y, w, h, size) {
+  const e = $("effect").value;
+  if (e === "pixel") pixelate(x, y, w, h, size);
+  else if (e === "pop") { halftone(x, y, w, h, size, true, true); if ($("popShadow").value !== "dots") inkLayer(x, y, w, h); }
+  else halftone(x, y, w, h, size, e === "cmyk");
+}
+
+function maskFace(points, groups, block, padX, padY) {
+  const W = out.width, H = out.height;
+  for (const g of groups) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const i of g) {
+      const p = points[i];
+      if (!p) continue;
+      x0 = Math.min(x0, p.x * W); x1 = Math.max(x1, p.x * W);
+      y0 = Math.min(y0, p.y * H); y1 = Math.max(y1, p.y * H);
+    }
+    if (!isFinite(x0)) continue;
+    // Pad each box a little so the feature edges are covered too.
+    const px = (x1 - x0) * padX + block / 2, py = (y1 - y0) * padY + block / 2;
+    applyEffect(x0 - px, y0 - py, x1 - x0 + 2 * px, y1 - y0 + 2 * py, block);
+  }
+}
+
+// ---- Raised lines layer ----------------------------------------------------
+// 1. shrink + blur the frame (Simplify)   2. find edges, thin them to 1px
+// 3. keep only the strongest few % (Amount) and drop short scraps
+// 4. thicken, round them into tubes, light them from the top-left
+// 5. draw on top with a drop shadow
+const lnCv = document.createElement("canvas");
+const lnCtx = lnCv.getContext("2d", { willReadFrequently: true });
+const lnOut = document.createElement("canvas"), lnOctx = lnOut.getContext("2d");
+let lb = {};
+
+function boxBlur(src, dst, tmpBuf, w, h, r) {
+  // horizontal then vertical running-sum box blur, edges clamped
+  const inv = 1 / (2 * r + 1);
+  for (let y = 0; y < h; y++) {
+    const o = y * w; let acc = 0;
+    for (let k = -r; k <= r; k++) acc += src[o + Math.min(w - 1, Math.max(0, k))];
+    for (let x = 0; x < w; x++) {
+      tmpBuf[o + x] = acc * inv;
+      acc += src[o + Math.min(w - 1, x + r + 1)] - src[o + Math.max(0, x - r)];
+    }
+  }
+  for (let x = 0; x < w; x++) {
+    let acc = 0;
+    for (let k = -r; k <= r; k++) acc += tmpBuf[Math.min(h - 1, Math.max(0, k)) * w + x];
+    for (let y = 0; y < h; y++) {
+      dst[y * w + x] = acc * inv;
+      acc += tmpBuf[Math.min(h - 1, y + r + 1) * w + x] - tmpBuf[Math.max(0, y - r) * w + x];
+    }
+  }
+}
+
+// Average each point with its neighbours along a traced line, turning pixel
+// stair-steps into flowing curves (closed loops wrap around; open ends stay put).
+function smoothChain(pts, sm) {
+  const L = pts.length;
+  if (!sm || L < 4) return pts;
+  const [fx, fy] = pts[0], [lx, ly] = pts[L - 1];
+  const closed = Math.abs(fx - lx) <= 1 && Math.abs(fy - ly) <= 1 && L > 8;
+  let a = pts;
+  const r = Math.min(sm, (L / 3) | 0);
+  for (let pass = 0; pass < 2; pass++) {
+    const b = new Array(L);
+    for (let q = 0; q < L; q++) {
+      let sx = 0, sy = 0, c = 0;
+      for (let k = -r; k <= r; k++) {
+        let t = q + k;
+        if (closed) t = (t + L) % L; else if (t < 0 || t >= L) continue;
+        sx += a[t][0]; sy += a[t][1]; c++;
+      }
+      b[q] = [sx / c, sy / c];
+    }
+    if (!closed) { b[0] = a[0]; b[L - 1] = a[L - 1]; }
+    a = b;
+  }
+  if (closed) a.push(a[0]);
+  return a;
+}
+// Stroke a list of point chains as smooth curves through their midpoints.
+function curvePath(c2, chains, ox, oy) {
+  c2.beginPath();
+  for (const pts of chains) {
+    if (pts.length < 2) continue;
+    c2.moveTo(pts[0][0] + ox, pts[0][1] + oy);
+    for (let q = 1; q < pts.length - 1; q++) {
+      const x = pts[q][0] + ox, y = pts[q][1] + oy;
+      c2.quadraticCurveTo(x, y, (x + pts[q + 1][0] + ox) / 2, (y + pts[q + 1][1] + oy) / 2);
+    }
+    const e = pts[pts.length - 1]; c2.lineTo(e[0] + ox, e[1] + oy);
+  }
+}
+
+function raisedLines() {
+  if (heavyNow() || !lnOut.width) computeRaisedLines();
+  if (!lnOut.width) return;
+  const W = out.width, H = out.height, flip = facing === "user" ? -1 : 1;
+  const sd = px("lnSd");
+  cheapShadow(c => c.drawImage(lnOut, 0, 0, W, H), 0, 0, W, H, sd * flip, sd, px("lnSb"), +$("lnSa").value / 100);
+  ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(lnOut, 0, 0, W, H);
+  ctx.restore();
+}
+function computeRaisedLines() {
+  const W = out.width, H = out.height, sc = Math.min(1, 480 / Math.max(W, H));
+  const w = Math.round(W * sc), h = Math.round(H * sc), n = w * h;
+  const blur = +$("lnBlur").value;
+  lnCv.width = w; lnCv.height = h;
+  lnCtx.filter = blur ? `blur(${blur}px)` : "none";
+  lnCtx.drawImage(camSrc, 0, 0, w, h);
+  lnCtx.filter = "none";
+  const d = lnCtx.getImageData(0, 0, w, h).data;
+  if (lb.n !== n) lb = { n, L: new Float32Array(n), GX: new Float32Array(n),
+    GY: new Float32Array(n), M: new Float32Array(n), S: new Uint8Array(n),
+    F1: new Float32Array(n), F2: new Float32Array(n), F3: new Float32Array(n),
+    Q: new Int32Array(n), Lab: new Int8Array(n), A: new Uint8Array(n) };
+  const { L, GX, GY, M, S, F1, F2, F3, Q, Lab, A } = lb;
+  for (let i = 0, j = 0; i < n; i++, j += 4)
+    L[i] = 0.299 * d[j] + 0.587 * d[j + 1] + 0.114 * d[j + 2];
+
+  // What the lines follow: borders between the background's colour blocks,
+  // the person's outline, or (the old way) the strongest light/dark edges.
+  let src = $("lnSrc").value;
+  if (src === "blocks" && !bandMap) src = "silhouette";   // background layer is off
+  if (src === "silhouette" && !personMask) src = "edges";
+  if (src === "edges") {
+    // Sobel edges, skipping a border so the blur's dark rim isn't an "edge".
+    const bd = Math.ceil(blur) + 2;
+    M.fill(0); S.fill(0);
+    let maxM = 0;
+    for (let y = bd; y < h - bd; y++) for (let x = bd; x < w - bd; x++) {
+      const i = y * w + x;
+      const gx = L[i - w + 1] + 2 * L[i + 1] + L[i + w + 1] - L[i - w - 1] - 2 * L[i - 1] - L[i + w - 1];
+      const gy = L[i + w - 1] + 2 * L[i + w] + L[i + w + 1] - L[i - w - 1] - 2 * L[i - w] - L[i - w + 1];
+      GX[i] = gx; GY[i] = gy;
+      const m = Math.abs(gx) + Math.abs(gy);
+      M[i] = m; if (m > maxM) maxM = m;
+    }
+    if (maxM < 1) return;
+    // Thin to 1px ridges (non-maximum suppression) and histogram the survivors.
+    const hist = new Uint32Array(256), hs = 255 / maxM;
+    for (let y = bd; y < h - bd; y++) for (let x = bd; x < w - bd; x++) {
+      const i = y * w + x, m = M[i];
+      if (m < 8) continue;
+      const ax = Math.abs(GX[i]), ay = Math.abs(GY[i]);
+      let a, b;
+      if (ay <= ax * 0.414) { a = i - 1; b = i + 1; }
+      else if (ax <= ay * 0.414) { a = i - w; b = i + w; }
+      else if (GX[i] * GY[i] > 0) { a = i - w - 1; b = i + w + 1; }
+      else { a = i - w + 1; b = i + w - 1; }
+      if (m >= M[a] && m >= M[b]) { S[i] = 1; hist[(m * hs) | 0]++; }
+    }
+    // Keep only the strongest edges: Amount is the share of the picture (0.1–5%).
+    const target = n * (+$("lnAmt").value) / 1000;
+    let cum = 0, bin = 255;
+    for (; bin > 0; bin--) { cum += hist[bin]; if (cum >= target) break; }
+    const thr = bin / hs;
+    for (let i = 0; i < n; i++) if (S[i] && M[i] < thr) S[i] = 0;
+  } else {
+    // Label every pixel, then mark where the label changes: those are the lines.
+    const bd = 2;
+    if (src === "blocks") {
+      const bm = bandMap;
+      for (let y = 0; y < h; y++) {
+        const by = Math.min(bm.h - 1, (y * bm.h / h) | 0);
+        for (let x = 0; x < w; x++) Lab[y * w + x] = bm.data[by * bm.w + Math.min(bm.w - 1, (x * bm.w / w) | 0)];
+      }
+    } else {
+      const pm = personMask;
+      for (let y = 0; y < h; y++) {
+        const my = Math.min(pm.h - 1, (y * pm.h / h) | 0);
+        for (let x = 0; x < w; x++) Lab[y * w + x] = pm.data[my * pm.w + Math.min(pm.w - 1, (x * pm.w / w) | 0)] >= 0.5 ? 1 : 0;
+      }
+      // With "Avoid outlines", push the silhouette line outward by the gap so it
+      // rings the figure just outside the inked outline instead of sitting on it.
+      const gr = $("lnAvoid").checked && $("olOn").checked ? Math.round(px("lnGap") * sc) : 0;
+      if (gr > 0) {
+        for (let y = 0; y < h; y++) {
+          const o = y * w; let last = -1e9;
+          for (let x = 0; x < w; x++) { if (Lab[o + x] & 1) last = x; if (x - last <= gr) Lab[o + x] |= 2; }
+          last = 1e9;
+          for (let x = w - 1; x >= 0; x--) { if (Lab[o + x] & 1) last = x; if (last - x <= gr) Lab[o + x] |= 2; }
+        }
+        for (let x = 0; x < w; x++) {
+          let last = -1e9;
+          for (let y = 0; y < h; y++) { const i = y * w + x; if (Lab[i] & 2) last = y; if (y - last <= gr) Lab[i] |= 4; }
+          last = 1e9;
+          for (let y = h - 1; y >= 0; y--) { const i = y * w + x; if (Lab[i] & 2) last = y; if (last - y <= gr) Lab[i] |= 4; }
+        }
+        for (let i = 0; i < n; i++) Lab[i] = Lab[i] & 4 ? 1 : 0;
+      }
+    }
+    S.fill(0);
+    for (let y = bd; y < h - bd; y++) for (let x = bd; x < w - bd; x++) {
+      const i = y * w + x;
+      if (Lab[i] !== Lab[i + 1] || Lab[i] !== Lab[i + w]) S[i] = 1;
+    }
+  }
+
+  // Map where the outlines are (grown by the gap). Whole lines that mostly run
+  // along an outline are dropped below; lines that only cross one stay.
+  const avoid = src !== "silhouette" &&   // the silhouette is pushed clear instead
+    $("lnAvoid").checked && $("olOn").checked && ob.T && ob.w === W && ob.h === H;
+  if (avoid) {
+    A.fill(0);
+    const T = ob.T;
+    for (let y = 0; y < H; y++) {
+      const ry = Math.min(h - 1, (y * sc) | 0) * w, off = y * W;
+      for (let x = 0; x < W; x++) if (T[off + x]) A[ry + Math.min(w - 1, (x * sc) | 0)] = 1;
+    }
+    const gr = Math.round(px("lnGap") * sc);
+    if (gr > 0) {          // grow the outline area by the gap (square, two passes)
+      for (let y = 0; y < h; y++) {
+        let last = -1e9; const o = y * w;
+        for (let x = 0; x < w; x++) { if (A[o + x] & 1) last = x; if (x - last <= gr) A[o + x] |= 2; }
+        last = 1e9;
+        for (let x = w - 1; x >= 0; x--) { if (A[o + x] & 1) last = x; if (last - x <= gr) A[o + x] |= 2; }
+      }
+      for (let x = 0; x < w; x++) {
+        let last = -1e9;
+        for (let y = 0; y < h; y++) { const i = y * w + x; if (A[i] & 2) last = y; if (y - last <= gr) A[i] |= 4; }
+        last = 1e9;
+        for (let y = h - 1; y >= 0; y--) { const i = y * w + x; if (A[i] & 2) last = y; if (last - y <= gr) A[i] |= 4; }
+      }
+    }
+  }
+
+  // Drop short scraps: flood-fill each connected line, erase small ones.
+  const minLen = px("lnMin") * sc, allow = +$("lnOvl").value / 100;
+  if (minLen > 0 || avoid) {
+    for (let i0 = 0; i0 < n; i0++) {
+      if (S[i0] !== 1) continue;
+      let head = 0, tail = 0; Q[tail++] = i0; S[i0] = 2;
+      while (head < tail) {
+        const i = Q[head++], x = i % w;
+        for (let dy = -w; dy <= w; dy += w) for (let dx = -1; dx <= 1; dx++) {
+          if ((dx === -1 && x === 0) || (dx === 1 && x === w - 1)) continue;
+          const k = i + dy + dx;
+          if (k >= 0 && k < n && S[k] === 1) { S[k] = 2; Q[tail++] = k; }
+        }
+      }
+      let near = 0;
+      if (avoid) for (let q = 0; q < tail; q++) if (A[Q[q]]) near++;
+      const keep = tail >= minLen && (!avoid || near <= tail * allow) ? 3 : 0;
+      for (let q = 0; q < tail; q++) S[Q[q]] = keep;
+    }
+    for (let i = 0; i < n; i++) S[i] = S[i] === 3 ? 1 : 0;
+  }
+
+  // Trace the 1px lines into chains of points, then straighten them
+  // (Douglas-Peucker): wobbly curves become a few straight segments.
+  if (!lb.V || lb.V.length !== n) lb.V = new Uint8Array(n);
+  const V = lb.V; V.fill(0);
+  const N8 = [1, -1, w, -w, w + 1, w - 1, -w + 1, -w - 1];   // 4-neighbours first
+  const count = i => { let c = 0; for (const o of N8) c += S[i + o]; return c; };
+  const chains = [];
+  const trace = i0 => {
+    const pts = [i0]; V[i0] = 1;
+    for (let cur = i0; ;) {
+      let nx = -1;
+      for (const o of N8) { const k = cur + o; if (S[k] && !V[k]) { nx = k; break; } }
+      if (nx < 0) break;
+      V[nx] = 1; pts.push(nx); cur = nx;
+    }
+    if (pts.length > 1) chains.push(pts.map(i => [i % w, (i / w) | 0]));
+  };
+  for (let i = 0; i < n; i++) if (S[i] && !V[i] && count(i) === 1) trace(i);
+  for (let i = 0; i < n; i++) if (S[i] && !V[i]) trace(i);
+  // Smooth: average each point with its neighbours along the line, which turns
+  // the pixel stair-steps into flowing curves (closed loops wrap around).
+  const sm = +$("lnSm").value;
+  const smooth = pts => smoothChain(pts, sm);
+  const eps = +$("lnStr").value * 0.6;
+  const simplify = pts => {
+    if (pts.length < 3 || eps <= 0) return pts;
+    // A closed loop (ends meet) is straightened as two halves.
+    const L = pts.length, e = pts[L - 1];
+    if (L > 6 && Math.hypot(pts[0][0] - e[0], pts[0][1] - e[1]) < 2) {
+      const m = L >> 1;
+      return simplify(pts.slice(0, m + 1)).concat(simplify(pts.slice(m)).slice(1));
+    }
+    const keep = new Uint8Array(pts.length); keep[0] = keep[pts.length - 1] = 1;
+    const stack = [[0, pts.length - 1]];
+    while (stack.length) {
+      const [s0, e0] = stack.pop();
+      const [ax, ay] = pts[s0], [bx, by] = pts[e0];
+      const dx = bx - ax, dy = by - ay, len = Math.hypot(dx, dy) || 1;
+      let best = -1, bi = -1;
+      for (let q = s0 + 1; q < e0; q++) {
+        const dd = Math.abs((pts[q][0] - ax) * dy - (pts[q][1] - ay) * dx) / len;
+        if (dd > best) { best = dd; bi = q; }
+      }
+      if (best > eps) { keep[bi] = 1; stack.push([s0, bi], [bi, e0]); }
+    }
+    return pts.filter((_, q) => keep[q]);
+  };
+
+  // Draw the straightened lines as a crisp mask (square caps, mitred corners)
+  // at a higher resolution, so the bevel edges stay sharp.
+  const m2 = Math.min(1, 1024 / Math.max(W, H));
+  const w2 = Math.round(W * m2), h2 = Math.round(H * m2), n2 = w2 * h2, up = w2 / w;
+  lnOut.width = w2; lnOut.height = h2;
+  lnOctx.clearRect(0, 0, w2, h2);
+  lnOctx.setTransform(up, 0, 0, up, 0, 0);
+  lnOctx.lineWidth = +$("lnW").value * 2.5;
+  if (sm) { lnOctx.lineJoin = "round"; lnOctx.lineCap = "round"; }
+  else { lnOctx.lineJoin = "miter"; lnOctx.miterLimit = 6; lnOctx.lineCap = "square"; }
+  lnOctx.strokeStyle = "#fff";
+  lnOctx.beginPath();
+  for (const c of chains) {
+    const pts = simplify(smooth(c)), P = q => [pts[q][0] + 0.5, pts[q][1] + 0.5];
+    lnOctx.moveTo(...P(0));
+    if (sm && pts.length > 2) {
+      // curves through the midpoints, using each point as the bend
+      for (let q = 1; q < pts.length - 1; q++) {
+        const [x, y] = P(q), [nx, ny] = P(q + 1);
+        lnOctx.quadraticCurveTo(x, y, (x + nx) / 2, (y + ny) / 2);
+      }
+      lnOctx.lineTo(...P(pts.length - 1));
+    } else for (let q = 1; q < pts.length; q++) lnOctx.lineTo(...P(q));
+  }
+  lnOctx.stroke();
+  lnOctx.setTransform(1, 0, 0, 1, 0, 0);
+  const img = lnOctx.getImageData(0, 0, w2, h2), o = img.data;
+
+  // Exact distance from each line pixel to the line's edge (Felzenszwalb EDT).
+  // Its slope is constant on each side, so the bevel faces come out flat with a
+  // hard ridge between them.
+  if (!lb.D || lb.D.length !== n2) {
+    const m = Math.max(w2, h2);
+    lb.D = new Float32Array(n2); lb.f = new Float32Array(m); lb.dd = new Float32Array(m);
+    lb.v = new Int32Array(m); lb.z = new Float32Array(m + 1);
+    lb.Ds = new Float32Array(n2); lb.Dt = new Float32Array(n2);
+  }
+  const D = lb.D, F = lb.f, DD = lb.dd, VV = lb.v, Z = lb.z, INF = 1e12;
+  const edt1 = len => {
+    let k = 0; VV[0] = 0; Z[0] = -INF; Z[1] = INF;
+    for (let q = 1; q < len; q++) {
+      const isect = r0 => ((F[q] + q * q) - (F[r0] + r0 * r0)) / (2 * q - 2 * r0);
+      let sq = isect(VV[k]);
+      while (sq <= Z[k]) sq = isect(VV[--k]);   // Z[0] = -INF stops this
+      k++; VV[k] = q; Z[k] = sq; Z[k + 1] = INF;
+    }
+    k = 0;
+    for (let q = 0; q < len; q++) {
+      while (Z[k + 1] < q) k++;
+      const r0 = VV[k]; DD[q] = (q - r0) * (q - r0) + F[r0];
+    }
+  };
+  if (!lb.cov || lb.cov.length !== n2) lb.cov = new Uint8Array(n2);
+  const cov = lb.cov;
+  for (let i = 0; i < n2; i++) { cov[i] = o[i * 4 + 3]; D[i] = cov[i] ? INF : 0; }
+  for (let x = 0; x < w2; x++) {
+    for (let y = 0; y < h2; y++) F[y] = D[y * w2 + x];
+    edt1(h2);
+    for (let y = 0; y < h2; y++) D[y * w2 + x] = DD[y];
+  }
+  for (let y = 0; y < h2; y++) {
+    const off = y * w2;
+    for (let x = 0; x < w2; x++) F[x] = D[off + x];
+    edt1(w2);
+    for (let x = 0; x < w2; x++) D[off + x] = Math.sqrt(DD[x]);
+  }
+
+  // A light smoothing of the distances irons out pixel stair-steps on diagonal
+  // edges (which otherwise show as ladder stripes); the shape stays crisp.
+  const Ds = lb.Ds;
+  boxBlur(D, Ds, lb.Dt, w2, h2, 2);
+
+  // Light from the top-left: each bevel face is lit or shaded as a flat plane.
+  const [cr, cg, cb] = hexRGB($("lnCol").value);
+  const strength = +$("lnH").value / 100 * 1.1;
+  const M0 = Math.max(W, H), bevel = Math.max(1, +$("lnBev").value * Math.min(M0, 1024) / Math.min(M0 / RS, 1280));   // same size on screen at any processing size
+  const flip = facing === "user" ? -1 : 1;   // front camera is shown mirrored
+  for (let y = 1; y < h2 - 1; y++) for (let x = 1; x < w2 - 1; x++) {
+    const i = y * w2 + x, j = i * 4, dv = D[i];
+    if (!dv) { o[j + 3] = 0; continue; }
+    let sh = 0;
+    if (dv <= bevel) {
+      const gx = Ds[i + 1] - Ds[i - 1], gy = Ds[i + w2] - Ds[i - w2], g = Math.hypot(gx, gy);
+      // gradient points inward; a face whose inward direction runs down-right faces the light
+      if (g > 0.3) sh = ((gx * flip + gy) / g) * 0.7071 * strength;
+      sh = sh > 1 ? 1 : sh < -1 ? -1 : sh;
+    }
+    if (sh > 0) {
+      o[j] = cr + (255 - cr) * sh; o[j + 1] = cg + (255 - cg) * sh; o[j + 2] = cb + (255 - cb) * sh;
+    } else {
+      const f = 1 + sh * 0.85;
+      o[j] = cr * f; o[j + 1] = cg * f; o[j + 2] = cb * f;
+    }
+    o[j + 3] = cov[i];   // soft, anti-aliased edge from the stroke itself
+  }
+  lnOctx.putImageData(img, 0, 0);
+}
+
+// Palette menu fills the pickers; touching any picker switches to Custom.
+$("palette").onchange = () => {
+  const p = PALETTES[$("palette").value];
+  if (p) for (const id in p) $(id).value = p[id];
+};
+document.querySelectorAll("input.pal").forEach(el =>
+  el.addEventListener("input", () => $("palette").value = "custom"));
+
+// Show each line-panel slider's value next to it.
+document.querySelectorAll("#ui input[type=range]").forEach(r => {
+  const v = r.closest(".row")?.querySelector(".val");
+  if (!v || v.id) return;   // size and black levels update their own
+  const show = () => v.textContent = r.dataset.fmt === "pct" ? (r.value / 10) + "%" : r.dataset.fmt === "pct1" ? r.value + "%" : r.dataset.fmt === "deg" ? r.value + "°" : r.dataset.fmt === "ms" ? (r.value / 1000).toFixed(2) + " s" : r.dataset.fmt === "sec" ? r.value + " s" : r.dataset.fmt === "frames" ? (r.value == 1 ? "every frame" : r.value + " frames") : r.value;
+  r.addEventListener("input", show); show();
+});
+
+// ---- Background layer ----------------------------------------------------------
+// Repaints only the background (the person is cut out) as flat blocks of 3
+// colours. Each colour band's lighter half is a tint shown as a fine
+// pixel dither, so blocks get a printed, pixelated texture.
+const bgCv = document.createElement("canvas");
+const bgCtx = bgCv.getContext("2d", { willReadFrequently: true });
+const bgOut = document.createElement("canvas"), bgOctx = bgOut.getContext("2d");
+let bandMap = null;   // per-pixel colour band from the background layer (-1 = person)
+const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map(v => (v + 0.5) / 16);
+
+// Trail: blend in the previous finished frames, so movement leaves fading
+// afterimages.
+const trCv = document.createElement("canvas"), trCtx = trCv.getContext("2d");
+function trail() {
+  const t = +$("mTrail").value / 100, W = out.width, H = out.height;
+  if (t > 0 && trCv.width === W && trCv.height === H) {
+    ctx.save(); ctx.globalAlpha = t * 0.92; ctx.drawImage(trCv, 0, 0); ctx.restore();
+  }
+  if (t > 0) {
+    if (trCv.width !== W || trCv.height !== H) { trCv.width = W; trCv.height = H; }
+    trCtx.drawImage(out, 0, 0);
+  } else if (trCv.width) trCv.width = 0;
+}
+function updatePersonMask(now) {
+  if (!segmenter) return;
+  segmenter.segmentForVideo(rawSrc, now, res => {
+    const m = res.confidenceMasks && res.confidenceMasks[0];
+    if (!m) return;
+    const data = m.getAsFloat32Array();
+    // Cut-out delay: keep recent masks and use the one from <delay> ms ago,
+    // so the backdrop and other cut-out layers lag behind the person.
+    const delay = +$("mDelay").value;
+    let slot;
+    if (maskHist.length && maskHist[0].data.length !== data.length) maskHist.length = 0;
+    // reuse the oldest buffer once it's no longer needed
+    while (maskHist.length > 1 && maskHist[1].t <= now - delay) slot = maskHist.shift();
+    if (!slot || maskHist.length > 90) slot = maskHist.length > 90 ? maskHist.shift() : { data: new Float32Array(data.length) };
+    slot.data.set(data); slot.t = now;
+    maskHist.push(slot);
+    const use = maskHist[0];          // oldest kept = the one ~delay ms ago
+    if (!personMask || personMask.data.length !== data.length) {
+      personMask = { data: new Float32Array(data.length), w: m.width, h: m.height };
+      personMaskFx = { data: new Float32Array(data.length), w: m.width, h: m.height };
+    }
+    // Shifted copy: delayed and offset (as seen on screen), so the paper
+    // colours / backdrop leave a coloured "shadow" beside the person, even
+    // when they stand still. Which layers use it is chosen in the Display card.
+    const src = delay ? use.data : data, w = m.width, h = m.height;
+    let dx = Math.round(+$("mOffX").value / 100 * w), dy = Math.round(+$("mOffY").value / 100 * h);
+    if (out.classList.contains("mirror")) dx = -dx;
+    const all = $("mTarget").value === "all";
+    personMask.data.set(data);
+    if (!dx && !dy) personMaskFx.data.set(src);
+    else {
+      const o = personMaskFx.data;
+      for (let y = 0; y < h; y++) {
+        const sy = y - dy;
+        for (let x = 0; x < w; x++) {
+          const sx = x - dx;
+          o[y * w + x] = sx >= 0 && sx < w && sy >= 0 && sy < h ? src[sy * w + sx] : 0;
+        }
+      }
+    }
+    if (all) personMask.data.set(personMaskFx.data);
+    personMask.cv = null; personMaskFx.cv = null;   // alpha canvases rebuilt on demand
+  });
+}
+const maskHist = [];
+let personMaskFx = null;
+// The cut-out a layer should use: the shifted one if the shift applies to it.
+function maskFor(kind) {
+  const t = $("mTarget").value;
+  return (t === kind || t === "both" || t === "all") && personMaskFx ? personMaskFx : personMask;
+}
+// A mask {data, w, h} as a small canvas whose alpha is the confidence, so it can
+// be scaled up smoothly with drawImage.
+function maskCanvas(mk) {
+  if (mk.cv) return mk.cv;
+  const c = mk.cvEl || (mk.cvEl = document.createElement("canvas"));
+  c.width = mk.w; c.height = mk.h;
+  const cx = c.getContext("2d"), img = cx.createImageData(mk.w, mk.h), o = img.data, d = mk.data;
+  for (let i = 0, j = 3; i < d.length; i++, j += 4) o[j] = d[i] * 255;
+  cx.putImageData(img, 0, 0);
+  return mk.cv = c;
+}
+
+function backgroundLayer() {
+  if (!personMask) return;
+  const W = out.width, H = out.height, g = Math.max(1, px("bgPix"));
+  const w = Math.max(1, Math.round(W / g)), h = Math.max(1, Math.round(H / g)), n = w * h;
+  const blur = +$("bgBlur").value / +$("bgPix").value * 2;   // grid is the same at any processing size     // keep Simplify similar at any pixel size
+  bgCv.width = w; bgCv.height = h;
+  bgCtx.filter = blur > 0.2 ? `blur(${blur.toFixed(1)}px)` : "none";
+  bgCtx.drawImage(camSrc, 0, 0, w, h);
+  bgCtx.filter = "none";
+  const d = bgCtx.getImageData(0, 0, w, h).data;
+
+  // Which pixels are background (person confidence below the cutout edge)?
+  const pm = maskFor("backdrop"), edge = +$("bgEdge").value / 100;
+  const isBg = new Uint8Array(n), L = new Float32Array(n);
+  const hist = new Uint32Array(256); let cnt = 0;
+  for (let y = 0; y < h; y++) {
+    const my = Math.min(pm.h - 1, (y * pm.h / h) | 0);
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x, mx = Math.min(pm.w - 1, (x * pm.w / w) | 0);
+      if (pm.data[my * pm.w + mx] >= edge) continue;
+      isBg[i] = 1;
+      const j = i * 4, l = 0.299 * d[j] + 0.587 * d[j + 1] + 0.114 * d[j + 2];
+      L[i] = l; hist[l | 0]++; cnt++;
+    }
+  }
+  if (!cnt) return;
+  if ($("bgMode").value === "orig") return originalColours(w, h, d, isBg, W, H);
+  // Stretch the background's own brightness range (2%–98%) so all 3 colours show.
+  let lo = 0, hi = 255, acc = 0;
+  for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc >= cnt * 0.02) { lo = v; break; } }
+  acc = 0;
+  for (let v = 255; v >= 0; v--) { acc += hist[v]; if (acc >= cnt * 0.02) { hi = v; break; } }
+  const span = Math.max(1, hi - lo), shift = +$("bgShift").value / 100;
+
+  // Three base colours and their tints (mixed toward white).
+  const tl = +$("bgTint").value / 100, amt = +$("bgAmt").value / 100;
+  const base = ["bg1", "bg2", "bg3"].map(id => hexRGB($(id).value));
+  const tint = base.map(c => c.map(v => v + (255 - v) * tl));
+
+  bgOut.width = w; bgOut.height = h;
+  const img = bgOctx.createImageData(w, h), o = img.data;
+  if (!bandMap || bandMap.data.length !== n) bandMap = { data: new Int8Array(n), w, h };
+  bandMap.data.fill(-1);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = y * w + x;
+    if (!isBg[i]) continue;
+    let t = (L[i] - lo) / span + shift;
+    t = t < 0 ? 0 : t > 0.9999 ? 0.9999 : t;
+    const band = (t * 3) | 0;            // 0 dark, 1 mid, 2 light
+    bandMap.data[i] = band;
+    const f = t * 3 - band;              // position inside the band
+    // Lower part of each band: solid colour block. Upper part: tint dots whose
+    // density rises toward the band's light end (ordered dither).
+    const split = 1 - amt;
+    let c = base[band];
+    if (f > split) {
+      const dens = (f - split) / (1 - split || 1);
+      if (dens > BAYER[(y & 3) * 4 + (x & 3)]) c = tint[band];
+    }
+    const j = i * 4;
+    o[j] = c[0]; o[j + 1] = c[1]; o[j + 2] = c[2]; o[j + 3] = 255;
+  }
+  bgOctx.putImageData(img, 0, 0);
+  ctx.save();
+  ctx.imageSmoothingEnabled = false;      // keep the tint pixels crisp
+  ctx.globalAlpha = +$("bgOp").value / 100;
+  ctx.drawImage(bgOut, 0, 0, W, H);
+  ctx.restore();
+}
+
+// "Original colours": the background's own colours reduced to a few flat ones.
+// The few colours are found by k-means, starting each frame from the last
+// frame's colours so they stay steady instead of flickering.
+let kCentres = null;
+function originalColours(w, h, d, isBg, W, H) {
+  const n = w * h, k = +$("bgK").value, shift = +$("bgShift").value / 100 * 255;
+  // Sample up to ~6000 background pixels.
+  const step = Math.max(1, Math.floor(n / 6000));
+  const smp = [];
+  for (let i = 0; i < n; i += step) if (isBg[i]) smp.push(i * 4);
+  if (!smp.length) return;
+  if (!kCentres || kCentres.length !== k * 3) {
+    // Start from colours spread evenly by brightness.
+    const byL = smp.slice().sort((a, b) =>
+      (d[a] * 3 + d[a + 1] * 6 + d[a + 2]) - (d[b] * 3 + d[b + 1] * 6 + d[b + 2]));
+    kCentres = new Float32Array(k * 3);
+    for (let c = 0; c < k; c++) {
+      const j = byL[Math.min(byL.length - 1, Math.floor((c + 0.5) / k * byL.length))];
+      kCentres[c * 3] = d[j]; kCentres[c * 3 + 1] = d[j + 1]; kCentres[c * 3 + 2] = d[j + 2];
+    }
+  }
+  const C = kCentres, sum = new Float64Array(k * 3), num = new Uint32Array(k);
+  const nearest = j => {
+    let best = 0, bd = 1e12;
+    for (let c = 0; c < k; c++) {
+      const dr = d[j] - C[c * 3], dg = d[j + 1] - C[c * 3 + 1], db = d[j + 2] - C[c * 3 + 2];
+      const dist = dr * dr * 2 + dg * dg * 4 + db * db * 3;
+      if (dist < bd) { bd = dist; best = c; }
+    }
+    return best;
+  };
+  for (let it = 0; it < 3; it++) {
+    sum.fill(0); num.fill(0);
+    for (const j of smp) {
+      const c = nearest(j);
+      sum[c * 3] += d[j]; sum[c * 3 + 1] += d[j + 1]; sum[c * 3 + 2] += d[j + 2]; num[c]++;
+    }
+    for (let c = 0; c < k; c++) {
+      if (num[c]) for (let q = 0; q < 3; q++) C[c * 3 + q] = sum[c * 3 + q] / num[c];
+      else { const j = smp[(Math.random() * smp.length) | 0]; for (let q = 0; q < 3; q++) C[c * 3 + q] = d[j + q]; }
+    }
+  }
+  bgOut.width = w; bgOut.height = h;
+  const img = bgOctx.createImageData(w, h), o = img.data;
+  if (!bandMap || bandMap.data.length !== n) bandMap = { data: new Int8Array(n), w, h };
+  bandMap.data.fill(-1);
+  for (let i = 0; i < n; i++) {
+    if (!isBg[i]) continue;
+    const j = i * 4, c = nearest(j);
+    bandMap.data[i] = c;
+    o[j] = C[c * 3] + shift; o[j + 1] = C[c * 3 + 1] + shift; o[j + 2] = C[c * 3 + 2] + shift; o[j + 3] = 255;
+  }
+  bgOctx.putImageData(img, 0, 0);
+  ctx.save();
+  ctx.imageSmoothingEnabled = false;
+  ctx.globalAlpha = +$("bgOp").value / 100;
+  ctx.drawImage(bgOut, 0, 0, W, H);
+  ctx.restore();
+}
+
+// ---- Outline layer: inked edge lines drawn on top of the other layers -----------
+const olCv = document.createElement("canvas");
+const olCtx = olCv.getContext("2d", { willReadFrequently: true });
+const olOut = document.createElement("canvas"), olOctx = olOut.getContext("2d");
+let ob = {};
+// Works on the raw camera frame at full resolution (no effects, no layers).
+function computeOutlines() {
+  const W = out.width, H = out.height, sc = 1;
+  const w = Math.round(W * sc), h = Math.round(H * sc), n = w * h;
+  const blur = Math.round(px("olBlur"));
+  olCv.width = w; olCv.height = h;
+  olCtx.filter = blur ? `blur(${blur}px)` : "none";
+  olCtx.drawImage(rawSrc, 0, 0, w, h);
+  olCtx.filter = "none";
+  const d = olCtx.getImageData(0, 0, w, h).data;
+  if (ob.n !== n) ob = { n, L: new Float32Array(n), M: new Float32Array(n), E: new Uint8Array(n), T: new Uint8Array(n), Q: new Int32Array(n) };
+  const { L, M, E, T, Q } = ob;
+  for (let i = 0, j = 0; i < n; i++, j += 4) L[i] = 0.299 * d[j] + 0.587 * d[j + 1] + 0.114 * d[j + 2];
+
+  // Edges: brightness change above a threshold set by Detail.
+  const thr = 12 + (100 - +$("olDet").value) * 1.1;
+  const area = $("olArea").value, pm = personMask, useMask = area !== "all" && pm;
+  // Smoothing spreads each edge out, so measure the change across a matching
+  // distance (otherwise smoothed edges fall under the threshold and vanish),
+  // then keep only the centre line of each wider edge.
+  const st = 1 + Math.round(blur);
+  const bd = st + 1;
+  E.fill(0); M.fill(0);
+  for (let y = bd; y < h - bd; y++) {
+    const my = useMask ? Math.min(pm.h - 1, (y * pm.h / h) | 0) : 0;
+    for (let x = bd; x < w - bd; x++) {
+      const i = y * w + x;
+      if (useMask) {
+        const person = pm.data[my * pm.w + Math.min(pm.w - 1, (x * pm.w / w) | 0)] >= 0.5;
+        if ((area === "person") !== person) continue;
+      }
+      const gx = L[i + st] - L[i - st], gy = L[i + st * w] - L[i - st * w];
+      const m = Math.abs(gx) + Math.abs(gy);
+      if (m > thr) { M[i] = m; E[i] = Math.abs(gx) >= Math.abs(gy) ? 1 : 4; }
+    }
+  }
+  if (st > 1) {
+    for (let i = 0; i < n; i++) {
+      if (!E[i]) continue;
+      const a = E[i] === 1 ? 1 : w;           // compare across the edge
+      E[i] = M[i] >= M[i - a] && M[i] >= M[i + a] ? 5 : 0;
+    }
+  }
+  for (let i = 0; i < n; i++) if (E[i]) E[i] = 1;
+  // Drop short scraps (specks and noise).
+  const minLen = px("olMin") * sc / (st > 1 ? 2 : 1);   // centre lines are half as wide
+  if (minLen > 0) {
+    for (let i0 = 0; i0 < n; i0++) {
+      if (E[i0] !== 1) continue;
+      let head = 0, tail = 0; Q[tail++] = i0; E[i0] = 2;
+      while (head < tail) {
+        const i = Q[head++], x = i % w;
+        for (let dy = -w; dy <= w; dy += w) for (let dx = -1; dx <= 1; dx++) {
+          if ((dx === -1 && x === 0) || (dx === 1 && x === w - 1)) continue;
+          const k = i + dy + dx;
+          if (k >= 0 && k < n && E[k] === 1) { E[k] = 2; Q[tail++] = k; }
+        }
+      }
+      const keep = tail >= minLen ? 3 : 0;
+      for (let q = 0; q < tail; q++) E[Q[q]] = keep;
+    }
+  }
+  // Flow: thin the edges to 1px centre lines, trace them into chains and
+  // smooth those, so drawOutlines can stroke clean anti-aliased curves.
+  const fl = +$("olSm").value;
+  ob.chains = fl ? traceOutlines(E, w, h, fl) : null;
+  // Thicken to the chosen width (round brush).
+  const r = Math.max(0, Math.round(px("olW")) - 1);
+  const offs = [];
+  for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++)
+    if (dx * dx + dy * dy <= r * r + r) offs.push([dx, dy]);
+  T.fill(0);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    if (!E[y * w + x]) continue;
+    for (const [dx, dy] of offs) {
+      const xx = x + dx, yy = y + dy;
+      if (xx >= 0 && yy >= 0 && xx < w && yy < h) T[yy * w + xx] = 1;
+    }
+  }
+  ob.w = w; ob.h = h; ob.dirty = true;
+}
+function traceOutlines(E, w, h, fl) {
+  const n = w * h;
+  if (!ob.S || ob.S.length !== n) { ob.S = new Uint8Array(n); ob.V = new Uint8Array(n); }
+  const S = ob.S, V = ob.V;
+  const list = [];
+  S.fill(0);
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+    const i = y * w + x; if (E[i]) { S[i] = 1; list.push(i); }
+  }
+  // Zhang-Suen thinning, only visiting edge pixels.
+  let pts = list;
+  for (let changed = true, it = 0; changed && it < 20; it++) {
+    changed = false;
+    for (let step = 0; step < 2; step++) {
+      const del = [];
+      for (const i of pts) {
+        if (!S[i]) continue;
+        const p2 = S[i - w], p3 = S[i - w + 1], p4 = S[i + 1], p5 = S[i + w + 1],
+              p6 = S[i + w], p7 = S[i + w - 1], p8 = S[i - 1], p9 = S[i - w - 1];
+        const B = p2 + p3 + p4 + p5 + p6 + p7 + p8 + p9;
+        if (B < 2 || B > 6) continue;
+        const A = (!p2 && p3) + (!p3 && p4) + (!p4 && p5) + (!p5 && p6) + (!p6 && p7) + (!p7 && p8) + (!p8 && p9) + (!p9 && p2);
+        if (A !== 1) continue;
+        if (step === 0 ? (p2 * p4 * p6 || p4 * p6 * p8) : (p2 * p4 * p8 || p2 * p6 * p8)) continue;
+        del.push(i);
+      }
+      for (const i of del) S[i] = 0;
+      if (del.length) changed = true;
+    }
+    pts = pts.filter(i => S[i]);
+  }
+  // Trace into chains: start from line ends, then whatever is left (loops).
+  V.fill(0);
+  const N8 = [1, -1, w, -w, w + 1, w - 1, -w + 1, -w - 1];
+  const chains = [];
+  const trace = i0 => {
+    const c = [i0]; V[i0] = 1;
+    for (let cur = i0; ;) {
+      let nx = -1;
+      for (const o of N8) { const k = cur + o; if (S[k] && !V[k]) { nx = k; break; } }
+      if (nx < 0) break;
+      V[nx] = 1; c.push(nx); cur = nx;
+    }
+    if (c.length > 1) chains.push(smoothChain(c.map(i => [i % w, (i / w) | 0]), fl));
+  };
+  for (const i of pts) { let c = 0; for (const o of N8) c += S[i + o]; if (c === 1 && !V[i]) trace(i); }
+  for (const i of pts) if (!V[i]) trace(i);
+  return chains;
+}
+function drawOutlines() {
+  const W = out.width, H = out.height, w = ob.w, h = ob.h, n = w * h, T = ob.T;
+  if (!T || w !== W || h !== H) return;
+  const [cr, cg, cb] = hexRGB($("olCol").value);
+  if (!ob.dirty && olOut.width === w && olOut.height === h) {}   // reuse the last drawing
+  else if ((ob.dirty = false, olOut.width = w, olOut.height = h, ob.chains)) {
+    olOctx.strokeStyle = $("olCol").value;
+    olOctx.lineWidth = 2 * px("olW");
+    olOctx.lineJoin = "round"; olOctx.lineCap = "round";
+    curvePath(olOctx, ob.chains, 0.5, 0.5);
+    olOctx.stroke();
+  } else {
+    const img = olOctx.createImageData(w, h), o = img.data;
+    for (let i = 0, j = 0; i < n; i++, j += 4) if (T[i]) { o[j] = cr; o[j + 1] = cg; o[j + 2] = cb; o[j + 3] = 255; }
+    olOctx.putImageData(img, 0, 0);
+  }
+  ctx.save();
+  ctx.globalAlpha = +$("olOp").value / 100;
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(olOut, 0, 0, W, H);
+  ctx.restore();
+}
+
+// ---- Background blur: softens what has been drawn so far (dots, flat
+// colour blocks, and optionally lines), outside the person only.
+const blCv = document.createElement("canvas"), blCtx = blCv.getContext("2d");
+function blurBackground() {
+  if (!personMask) return;
+  const W = out.width, H = out.height, r = +$("bgSoft").value * W / (1280 * RS);
+  // A blur this wide doesn't need full resolution: blur a copy 1/f the size.
+  const f = Math.max(1, Math.min(6, r / 3)), w = Math.round(W / f), h = Math.round(H / f);
+  if (blCv.width !== w || blCv.height !== h) { blCv.width = w; blCv.height = h; }
+  blCtx.clearRect(0, 0, w, h);
+  blCtx.imageSmoothingEnabled = true;
+  blCtx.filter = `blur(${(r / f).toFixed(2)}px)`;
+  blCtx.drawImage(out, 0, 0, w, h);
+  blCtx.filter = `blur(${(2 / f).toFixed(2)}px)`;
+  blCtx.globalCompositeOperation = "destination-out";   // keep the person sharp
+  blCtx.drawImage(maskCanvas(personMask), 0, 0, w, h);
+  blCtx.globalCompositeOperation = "source-over"; blCtx.filter = "none";
+  ctx.save(); ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(blCv, 0, 0, W, H);
+  ctx.restore();
+}
+
+// ---- Hair layer: embossed relief ---------------------------------------------------
+// The hair's own light/dark detail becomes a height map lit from the top-left
+// (like a carved or plaster relief). Dark parts drop to the shadow colour,
+// mid tones take the tint, raised strands catch the light colour.
+let hairSeg = null, hairLoading = false, hairMask = null, hairLast = -1e9;
+const hrCv = document.createElement("canvas"), hrCtx = hrCv.getContext("2d", { willReadFrequently: true });
+const hrMk = document.createElement("canvas"), hrMkCtx = hrMk.getContext("2d", { willReadFrequently: true });
+const hrOut = document.createElement("canvas"), hrOctx = hrOut.getContext("2d");
+let hb = { n: 0 };
+async function loadHair() {
+  hairLoading = true;
+  try {
+    const files = await FilesetResolver.forVisionTasks(WASM);
+    hairSeg = await ImageSegmenter.createFromOptions(files, {
+      baseOptions: { modelAssetPath: HAIR_MODEL, delegate: "CPU" },
+      runningMode: "VIDEO", outputConfidenceMasks: true, outputCategoryMask: false,
+    });
+  } catch (e) { console.warn("Hair finder unavailable", e); hairLoading = "failed"; }
+}
+function hairLayer(now) {
+  const area = $("hrArea").value;
+  let mk = null;
+  if (area === "hair") {
+    if (!hairSeg) { if (!hairLoading) loadHair(); return; }
+    if ((frameNo % (2 * +$("heavyN").value) === 0 && now - hairLast > 100) || now - hairLast > 400 || snapReq) {          // hair moves slowly: ~8 updates a second is plenty
+      hairLast = now;
+      hairSeg.segmentForVideo(rawSrc, now, res => {
+        const ms = res.confidenceMasks; if (!ms || !ms.length) return;
+        const m = ms[ms.length - 1], data = m.getAsFloat32Array();
+        if (!hairMask || hairMask.data.length !== data.length)
+          hairMask = { data: new Float32Array(data.length), w: m.width, h: m.height };
+        hairMask.data.set(data); hairMask.cv = null;
+      });
+    }
+    mk = hairMask; if (!mk) return;
+  } else if (area === "person") { mk = personMask; if (!mk) return; }
+
+  if (!heavyNow() && hrOut.width) {     // reuse the last relief in between
+    ctx.save(); ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(hrOut, 0, 0, out.width, out.height);
+    ctx.restore(); return;
+  }
+  const W = out.width, H = out.height, sc = Math.min(1, 720 / Math.max(W, H));
+  const w = Math.round(W * sc), h = Math.round(H * sc), n = w * h;
+  if (hb.n !== n) hb = { n, L: new Float32Array(n), A: new Float32Array(n), img: new ImageData(w, h) };
+  const { L, A, img } = hb, o = img.data;
+  // picture
+  hrCv.width = w; hrCv.height = h;
+  const tb = px("hrBlur");
+  hrCtx.filter = tb ? `blur(${tb * sc}px)` : "none";
+  hrCtx.drawImage(camSrc, 0, 0, w, h);
+  hrCtx.filter = "none";
+  const d = hrCtx.getImageData(0, 0, w, h).data;
+  for (let i = 0, j = 0; i < n; i++, j += 4) L[i] = (0.299 * d[j] + 0.587 * d[j + 1] + 0.114 * d[j + 2]) / 255;
+  // Hair always belongs to a person: cut away anything the hair finder
+  // sees outside the person (reeds, trees and other hair-like textures).
+  const clipToPerson = () => {
+    if (area !== "hair" || !personMask) return;
+    hrMkCtx.globalCompositeOperation = "destination-in";
+    hrMkCtx.drawImage(maskCanvas(personMask), 0, 0, w, h);
+    hrMkCtx.globalCompositeOperation = "source-over";
+  };
+  // mask, scaled up smoothly (and a blurred copy for the raised edge)
+  const rim = +$("hrRim").value;
+  if (mk) {
+    hrMk.width = w; hrMk.height = h;
+    hrMkCtx.imageSmoothingEnabled = true;
+    hrMkCtx.filter = "blur(1px)";
+    hrMkCtx.drawImage(maskCanvas(mk), 0, 0, w, h);
+    hrMkCtx.filter = "none";
+    clipToPerson();
+    const md = hrMkCtx.getImageData(0, 0, w, h).data;
+    // firm up the edge: weak "maybe hair" guesses drop out instead of smearing
+    for (let i = 0; i < n; i++) { let t = (md[i * 4 + 3] / 255 - 0.3) / 0.4; t = t < 0 ? 0 : t > 1 ? 1 : t; A[i] = t * t * (3 - 2 * t); }
+  } else A.fill(1);
+  // the edge bevel uses a softened mask as extra height
+  let R = null;
+  if (mk && rim) {
+    hrMkCtx.clearRect(0, 0, w, h);
+    hrMkCtx.filter = `blur(${(rim * 1.5 * w / 960).toFixed(1)}px)`;
+    hrMkCtx.drawImage(maskCanvas(mk), 0, 0, w, h);
+    hrMkCtx.filter = "none";
+    clipToPerson();
+    const md = hrMkCtx.getImageData(0, 0, w, h).data;
+    R = hb.R && hb.R.length === n ? hb.R : (hb.R = new Float32Array(n));
+    for (let i = 0; i < n; i++) R[i] = md[i * 4 + 3] / 255 * rim * 0.12;
+  }
+  const depth = +$("hrDepth").value / 100, dark = +$("hrDark").value / 100 * 0.6;
+  const tint = +$("hrTint").value / 100, op = +$("hrOp").value / 100;
+  const shine = +$("hrShine").value / 100;
+  const c1 = hexRGB($("hrC1").value), c2 = hexRGB($("hrC2").value), c3 = hexRGB($("hrC3").value);
+  const fx = out.classList.contains("mirror") ? -1 : 1;     // light stays top-left on screen
+  const sm = (a, b, t) => { t = (t - a) / (b - a); t = t < 0 ? 0 : t > 1 ? 1 : t; return t * t * (3 - 2 * t); };
+  // Height map: the fine strand detail (picture minus a blurred copy) on top
+  // of a little of the broad shape, plus the raised edge.
+  if (!hb.Hm) { hb.Hm = new Float32Array(n); hb.Lb = new Float32Array(n); hb.Tm = new Float32Array(n); }
+  const Hm = hb.Hm, Lb = hb.Lb;
+  boxBlur(L, Lb, hb.Tm, w, h, Math.max(2, Math.round(5 * w / 960)));
+  const k = 40 * depth * depth + 6 * depth;           // how tall the strands stand
+  for (let i = 0; i < n; i++) Hm[i] = ((L[i] - Lb[i]) * 2.2 + L[i] * 0.35) * k + (R ? R[i] * 6 * k / 6 : 0);
+  // Light from the top-left, a little in front; highlights use the halfway
+  // vector between the light and the viewer.
+  let lx = -0.55 * fx, ly = -0.55, lz = 0.63;
+  const hx0 = lx, hy0 = ly, hz0 = lz + 1, hl = Math.hypot(hx0, hy0, hz0);
+  const hx = hx0 / hl, hy = hy0 / hl, hz = hz0 / hl;
+  const mid = 0.45;   // where the tint sits on the shadow -> light ramp
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+    const i = y * w + x, j = i * 4, a = A[i];
+    if (a < 0.02) { o[j + 3] = 0; continue; }
+    // surface slope (Sobel) -> normal
+    const gx = (Hm[i - w + 1] + 2 * Hm[i + 1] + Hm[i + w + 1] - Hm[i - w - 1] - 2 * Hm[i - 1] - Hm[i + w - 1]) * 0.25;
+    const gy = (Hm[i + w - 1] + 2 * Hm[i + w] + Hm[i + w + 1] - Hm[i - w - 1] - 2 * Hm[i - w] - Hm[i - w + 1]) * 0.25;
+    const nl = 1 / Math.sqrt(gx * gx + gy * gy + 1);
+    const nx = -gx * nl, ny = -gy * nl, nz = nl;
+    let dif = nx * lx + ny * ly + nz * lz; dif = dif < 0 ? 0 : dif;
+    let sp = nx * hx + ny * hy + nz * hz; sp = sp < 0 ? 0 : sp;
+    sp *= sp; sp *= sp; sp *= sp; sp *= sp;  // ^16: glints on the ridges
+    // tone: lighting, nudged by the picture's own brightness
+    let t = 0.58 + (dif - lz) * 2 + (L[i] - Lb[i]) * 1.2 + (L[i] - 0.5) * 0.45;
+    t = t < 0 ? 0 : t > 1 ? 1 : t;
+    let r, gg, b;
+    if (t < mid) { const q = t / mid; r = c1[0] + (c2[0] - c1[0]) * q; gg = c1[1] + (c2[1] - c1[1]) * q; b = c1[2] + (c2[2] - c1[2]) * q; }
+    else { const q = (t - mid) / (1 - mid); r = c2[0] + (c3[0] - c2[0]) * q; gg = c2[1] + (c3[1] - c2[1]) * q; b = c2[2] + (c3[2] - c2[2]) * q; }
+    // less tint: pull toward a neutral shadow -> light relief
+    const g0 = c1[0] + (c3[0] - c1[0]) * t, g1 = c1[1] + (c3[1] - c1[1]) * t, g2 = c1[2] + (c3[2] - c1[2]) * t;
+    r = g0 + (r - g0) * tint; gg = g1 + (gg - g1) * tint; b = g2 + (b - g2) * tint;
+    const sh = 1 - sm(dark - 0.08, dark + 0.08, L[i]);   // very dark areas -> shadow colour
+    r += (c1[0] - r) * sh; gg += (c1[1] - gg) * sh; b += (c1[2] - b) * sh;
+    const s2 = sp * shine * 2.2 * (1 - sh);               // white glints
+    r += (255 - r) * (s2 > 1 ? 1 : s2); gg += (255 - gg) * (s2 > 1 ? 1 : s2); b += (255 - b) * (s2 > 1 ? 1 : s2);
+    o[j] = r; o[j + 1] = gg; o[j + 2] = b; o[j + 3] = a * op * 255;
+  }
+  hrOut.width = w; hrOut.height = h;
+  hrOctx.putImageData(img, 0, 0);
+  ctx.save(); ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(hrOut, 0, 0, W, H);
+  ctx.restore();
+}
+
+// ---- Wash layer: a translucent sheet of colour over everything -------------------
+function washLayer() {
+  const a = +$("wsAmt").value / 100;
+  if (a <= 0) return;
+  ctx.save();
+  ctx.globalAlpha = a;
+  ctx.globalCompositeOperation = $("wsMode").value;
+  ctx.fillStyle = $("wsCol").value;
+  ctx.fillRect(0, 0, out.width, out.height);
+  ctx.restore();
+}
+
+function frame() {
+  if (!running) return;
+  try { drawFrame(); } catch (e) { console.error(e); }   // never let one bad frame stop the art
+  requestAnimationFrame(frame);
+}
+// Colour adjust (HSV): applied to the camera picture first, so every layer
+// works from the adjusted colours. Face finding, the person cutout and the
+// outlines still read the raw camera.
+// Zoom: crop the centre of the camera into a canvas that every layer, the
+// face finder and the cutout read from (so dots and lines keep their size).
+const zoomCv = document.createElement("canvas"), zoomCtx = zoomCv.getContext("2d");
+let rawSrc = video;
+function updateZoom() {
+  if (capOn() && capState === "show") { rawSrc = stillCv; return; }   // effects run on the still
+  const z = +$("zoom").value / 100, W = out.width, H = out.height;
+  if (z <= 1.001 && W === video.videoWidth && H === video.videoHeight) { rawSrc = video; return; }
+  if (zoomCv.width !== W || zoomCv.height !== H) { zoomCv.width = W; zoomCv.height = H; }
+  const vw = video.videoWidth, vh = video.videoHeight, sw = vw / z, sh = vh / z;
+  const py = +$("zoomY").value / 100;                                  // pan, -1..1
+  const px = +$("zoomX").value / 100 * (out.classList.contains("mirror") ? -1 : 1);  // as seen on screen
+  const sx = (vw - sw) / 2 * (1 + px), sy = (vh - sh) / 2 * (1 + py);
+  zoomCtx.imageSmoothingEnabled = true;
+  zoomCtx.drawImage(video, sx, sy, sw, sh, 0, 0, W, H);
+  rawSrc = zoomCv;
+}
+// Still capture: show the plain camera with a white eye box on the golden
+// ratio; when both eyes stay inside it, freeze a frame (memory only) and run
+// every effect on that still for a while, then go back to the camera.
+const stillCv = document.createElement("canvas"), stillCtx = stillCv.getContext("2d");
+let capState = "aim", capSince = 0, capAt = 0;
+const capOn = () => $("capMode").value === "still";
+$("capMode").addEventListener("change", () => { capState = "aim"; capSince = 0; });
+function eyeBox() {
+  const W = out.width, H = out.height, cw = out.clientWidth || W, ch = out.clientHeight || H;
+  const s = document.body.classList.contains("fill") ? Math.max(cw / W, ch / H) : Math.min(cw / W, ch / H);
+  const vw = Math.min(W, cw / s), vh = Math.min(H, ch / s);          // part of the picture on screen
+  const vx = (W - vw) / 2, vy = (H - vh) / 2, g = 0.618, land = vw >= vh;
+  let cx = land ? vx + vw * g : vx + vw / 2;                          // landscape: right of centre
+  const cy = land ? vy + vh / 2 : vy + vh * (1 - g);                  // portrait: above centre
+  if (out.classList.contains("mirror")) cx = W - cx;                  // as seen on screen
+  const bw = Math.min(vw, vh) * +$("capBox").value / 100, bh = bw * 0.4;
+  return { x: cx - bw / 2, y: cy - bh / 2, w: bw, h: bh };
+}
+function eyesIn(p, b) {
+  const W = out.width, H = out.height;
+  const eye = (a, c) => [(p[a].x + p[c].x) / 2 * W, (p[a].y + p[c].y) / 2 * H];
+  return [eye(33, 133), eye(362, 263)].every(([x, y]) => x > b.x && x < b.x + b.w && y > b.y && y < b.y + b.h);
+}
+function aimFrame() {
+  const W = out.width, H = out.height, now = performance.now();
+  ctx.drawImage(rawSrc, 0, 0, W, H);
+  if (now > lastTime) {
+    lastTime = now;
+    lastFaces = landmarker.detectForVideo(rawSrc, now).faceLandmarks || [];
+    if (!$("perfShow").checked) facesEl.textContent = "Faces: " + lastFaces.length;
+  }
+  const b = eyeBox(), inside = lastFaces.some(p => eyesIn(p, b));
+  if (!inside) capSince = 0; else if (!capSince) capSince = now;
+  const prog = capSince ? Math.min(1, (now - capSince) / +$("capHold").value) : 0;
+  // Two yellow stars mark where the eyes go; they grow and glow while held.
+  const r = b.h * 0.42 * (1 + 0.35 * prog), cy = b.y + b.h / 2;
+  ctx.save();
+  ctx.fillStyle = "#ffc400";
+  ctx.shadowColor = prog > 0 ? "rgba(255,240,150,0.95)" : "rgba(0,0,0,0.45)";
+  ctx.shadowBlur = prog > 0 ? r * (0.4 + 0.8 * prog) : r * 0.25;
+  for (const cx of [b.x + b.w * 0.25, b.x + b.w * 0.75]) {
+    ctx.beginPath();
+    for (let i = 0; i < 10; i++) {
+      const ang = -Math.PI / 2 + i * Math.PI / 5, rr = i % 2 ? r * 0.4 : r;
+      ctx.lineTo(cx + Math.cos(ang) * rr, cy + Math.sin(ang) * rr);
+    }
+    ctx.closePath(); ctx.fill();
+  }
+  ctx.restore();
+  if (prog >= 1) {                                      // take the still
+    if (stillCv.width !== W || stillCv.height !== H) { stillCv.width = W; stillCv.height = H; }
+    stillCtx.drawImage(rawSrc, 0, 0, W, H);
+    capState = "show"; capAt = now; capSince = 0;
+  }
+}
+const srcCv = document.createElement("canvas"), srcCtx = srcCv.getContext("2d");
+let camSrc = video;
+const fgCv = document.createElement("canvas"), fgCtx = fgCv.getContext("2d");
+function updateSource() {
+  const h = +$("hsvH").value, sat = +$("hsvS").value, v = +$("hsvV").value, c = +$("hsvC").value;
+  const on = $("hsvOn").checked, W = out.width, H = out.height;
+  const blur = 0;   // background blur now happens after the layers (blurBackground)
+  const colOn = on && (h || sat !== 100 || v !== 100 || c !== 100);
+  if (!colOn && !blur) { camSrc = rawSrc; return; }
+  if (srcCv.width !== W || srcCv.height !== H) { srcCv.width = W; srcCv.height = H; }
+  const col = colOn ? `hue-rotate(${h}deg) saturate(${sat}%) brightness(${v}%) contrast(${c}%)` : "none";
+  // Background blur: draw the whole picture blurred, then the sharp person on top.
+  srcCtx.filter = blur ? `${colOn ? col + " " : ""}blur(${blur.toFixed(1)}px)` : col;
+  srcCtx.drawImage(rawSrc, 0, 0, W, H);
+  srcCtx.filter = "none";
+  if (blur) {
+    if (fgCv.width !== W || fgCv.height !== H) { fgCv.width = W; fgCv.height = H; }
+    fgCtx.clearRect(0, 0, W, H);
+    fgCtx.imageSmoothingEnabled = true;
+    fgCtx.filter = "blur(2px)";                       // soft cut-out edge
+    fgCtx.drawImage(maskCanvas(personMask), 0, 0, W, H);
+    fgCtx.filter = col;
+    fgCtx.globalCompositeOperation = "source-in";
+    fgCtx.drawImage(rawSrc, 0, 0, W, H);
+    fgCtx.globalCompositeOperation = "source-over"; fgCtx.filter = "none";
+    srcCtx.drawImage(fgCv, 0, 0);
+  }
+  camSrc = srcCv;
+}
+function drawFrame() {
+  if (!(video.readyState >= 2 && video.videoWidth)) return;
+  frameNo++;
+  const full = snapReq;                       // snapshot: one frame at full size
+  RS = full ? 1 : +$("rsScale").value / 100;
+  const tw = Math.round(video.videoWidth * RS / 2) * 2, th = Math.round(video.videoHeight * RS / 2) * 2;
+  if (out.width !== tw || out.height !== th) { out.width = tw; out.height = th; }
+  pStart();
+  try { renderFrame(full); } finally { pCommit(); }
+}
+function renderFrame(full) {
+    if (capOn() && capState === "show" &&
+        (performance.now() - capAt > +$("capShow").value * 1000 || stillCv.width !== out.width)) capState = "aim";
+    updateZoom();
+    if (capOn() && capState !== "show") {
+      aimFrame(); pMark("Camera + face finder (waiting for eyes)");
+      if (full) { snapReq = false; saveSnapshot(); }
+      return;
+    }
+    updateSource();
+    ctx.drawImage(camSrc, 0, 0, out.width, out.height);
+    pMark("Camera picture");
+    const now = performance.now();
+    if (now > lastTime) {
+      lastTime = now;
+      const res = landmarker.detectForVideo(rawSrc, now);
+      const faces = res.faceLandmarks || [];
+      lastFaces = faces;
+      if (!$("perfShow").checked) facesEl.textContent = "Faces: " + faces.length;
+      pMark("Face finder");
+      const ol = $("olOn").checked, olTop = $("olTop").checked, ln = $("lnOn").checked;
+      const hr = $("hrOn").checked;
+      const needMask = $("bgOn").checked || +$("bgSoft").value > 0 ||
+                       ($("colPaper").value !== $("colPaperBg").value && $("paperArea").value === "person") ||
+                       (hr && $("hrArea").value !== "all") || (ol && $("olArea").value !== "all") ||
+                       ($("effect").value === "pop" && $("inkFaceArea").value === "person") ||
+                       (ln && $("lnSrc").value !== "edges");
+      // (2) the cut-out model runs every Nth frame; the last mask is reused in between
+      if (needMask && (heavyNow() || !personMask)) updatePersonMask(now);
+      pMark("Cut-out (AI)");
+      if (maskOn) {
+        const block = Math.max(2, px("size")), mode = $("mode").value;
+        if (mode === "all") applyEffect(0, 0, out.width, out.height, block);
+        else for (const pts of faces)
+          mode === "face" ? maskFace(pts, FACE, block, 0.05, 0.04)
+                          : maskFace(pts, FEATURES, block, 0.25, 0.35);
+      }
+      pMark("Effect (" + $("effect").value + ")");
+      if ($("bgOn").checked) backgroundLayer(); else bandMap = null;
+      pMark("Backdrop");
+      const soft = +$("bgSoft").value > 0, softLines = $("bgSoftLn").value === "lines";
+      if (soft && !softLines) blurBackground();
+      pMark("Background blur");
+      if (hr) hairLayer(now);
+      pMark("Hair");
+      // (5) outlines are worked out every Nth frame (raised lines avoid them)
+      if (ol && (heavyNow() || !ob.T || ob.w !== out.width || ob.h !== out.height)) computeOutlines();
+      pMark("Outlines");
+      if (ln) raisedLines();
+      pMark("Raised lines");
+      if (ol && !olTop) drawOutlines();
+      pMark("Outlines");
+      if (soft && softLines) blurBackground();
+      pMark("Background blur");
+      if ($("wsOn").checked) washLayer();
+      if (ol && olTop) drawOutlines();       // on top of everything
+      pMark("Outlines");
+      trail();
+      pMark("Trail");
+      if (full) { snapReq = false; saveSnapshot(); }
+      const fl = capOn() ? 1 - (now - capAt) / 300 : 0;   // quick flash when a still is taken
+      if (fl > 0) { ctx.save(); ctx.globalAlpha = fl * 0.8; ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, out.width, out.height); ctx.restore(); }
+    }
+}
+
+$("start").onclick = () => startAll();
+async function startAll() {
+  if (running) return;
+  $("start").disabled = true;
+  try {
+    if (srcMode !== "photo" && !navigator.mediaDevices?.getUserMedia)
+      throw new Error("This browser can't use the camera here. Open the page over https in Chrome.");
+    if (!landmarker) await loadModel();
+    await startSource();
+    running = true;
+    $("start").hidden = true;
+    $("flip").disabled = false;
+    $("snap").disabled = false;
+    requestAnimationFrame(frame);
+  } catch (e) {
+    console.error(e);
+    const denied = e.name === "NotAllowedError";
+    setStatus(denied
+      ? "Camera permission was blocked.<br>Tap the icon left of the address bar, allow Camera, then reload."
+      : "Couldn't start: " + (e.message || e));
+    $("start").disabled = false;
+    return;
+  }
+  keepAwake();
+}
+
+$("photo").onclick = () => {
+  // A photo is already stored and the camera is showing: switch straight to it.
+  if (running && srcMode !== "photo" && localStorage.getItem("fpcf-photo")) {
+    srcMode = "photo"; localStorage.setItem("fpcf-src", "photo");
+    startPhoto().catch(e => setStatus("Couldn't show the photo: " + (e.message || e)));
+  } else $("photoFile").click();
+};
+$("photoFile").onchange = e => { usePhotoFile(e.target.files[0]); e.target.value = ""; };
+addEventListener("dragover", e => e.preventDefault());
+addEventListener("drop", e => { e.preventDefault(); usePhotoFile(e.dataTransfer.files[0]); });
+
+$("flip").onclick = async () => {
+  if (srcMode === "photo") {        // in photo mode this button goes back to the camera
+    srcMode = "camera"; localStorage.setItem("fpcf-src", "camera");
+    try { await startCamera(); } catch (e) { setStatus("Couldn't start the camera: " + (e.message || e)); }
+    return;
+  }
+  facing = facing === "user" ? "environment" : "user";
+  localStorage.setItem("fpcf-facing", facing);
+  try { await startCamera(); }
+  catch (e) { setStatus("Couldn't switch camera: " + (e.message || e)); }
+};
+
+function updateSizeLabel() {
+  $("sizeLabel").textContent = $("effect").value === "pixel" ? "Pixel size" : "Dot size";
+  $("sizeVal").textContent = $("size").value;
+}
+$("effect").onchange = () => {
+  updateSizeLabel();
+  const pop = $("effect").value === "pop";
+  document.querySelectorAll(".pop").forEach(el => el.hidden = !pop);
+  document.querySelectorAll(".dotsOnly").forEach(el => el.hidden = $("effect").value === "pixel");
+};
+$("inkLevel").oninput = () => $("inkVal").textContent = $("inkLevel").value;
+$("inkLevelBg").oninput = () => $("inkBgVal").textContent = $("inkLevelBg").value;
+$("size").oninput = updateSizeLabel;
+
+// Rail buttons show a green dot while their layer is on.
+function syncOlBtn() {
+  document.querySelectorAll(".rb[data-layer]").forEach(b =>
+    b.classList.toggle("off", !$(b.dataset.layer).checked));
+}
+document.querySelectorAll(".rb[data-layer]").forEach(b =>
+  $(b.dataset.layer).addEventListener("change", syncOlBtn));
+
+$("toggle").onclick = () => {
+  maskOn = !maskOn;
+  $("toggle").setAttribute("aria-pressed", maskOn);
+  $("maskSw").checked = maskOn;
+};
+$("maskSw").onchange = () => { if ($("maskSw").checked !== maskOn) $("toggle").click(); };
+
+$("snap").onclick = () => { if (running) snapReq = true; else saveSnapshot(); };
+function saveSnapshot() {
+  // Save what's on screen, mirrored the same way as on screen.
+  const c = document.createElement("canvas");
+  c.width = out.width; c.height = out.height;
+  const g = c.getContext("2d");
+  if (out.classList.contains("mirror")) { g.translate(c.width, 0); g.scale(-1, 1); }
+  g.drawImage(out, 0, 0);
+  c.toBlob(b => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(b);
+    a.download = "pixelated-" + Date.now() + ".png";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  }, "image/png");
+}
+
+$("hsvReset").onclick = () => {
+  for (const [id, v] of [["hsvH", 0], ["hsvS", 100], ["hsvV", 100], ["hsvC", 100]]) {
+    $(id).value = v; $(id).dispatchEvent(new Event("input", { bubbles: true }));
+  }
+};
+// Moving a colour-adjust slider switches the layer on.
+for (const id of ["hsvH", "hsvS", "hsvV", "hsvC"]) $(id).addEventListener("input", e => {
+  if (e.isTrusted && !$("hsvOn").checked) { $("hsvOn").checked = true; $("hsvOn").dispatchEvent(new Event("change", { bubbles: true })); }
+});
+function syncBgMode() {
+  const orig = $("bgMode").value === "orig";
+  document.querySelectorAll(".bgPal").forEach(el => el.hidden = orig);
+  document.querySelectorAll(".bgOrig").forEach(el => el.hidden = !orig);
+}
+$("bgMode").addEventListener("change", syncBgMode); syncBgMode();
+
+// ---- Floating controls -------------------------------------------------------
+// Each <select class="chips"> is shown as a row of tap-able chips.
+function refreshChips() {
+  document.querySelectorAll("select.chips").forEach(sel =>
+    sel.nextElementSibling.querySelectorAll("button").forEach(b =>
+      b.setAttribute("aria-pressed", b.dataset.v === sel.value)));
+}
+document.querySelectorAll("select.chips").forEach(sel => {
+  const box = document.createElement("div"); box.className = "chips";
+  for (const o of sel.options) {
+    const b = document.createElement("button"); b.type = "button";
+    b.textContent = o.textContent; b.dataset.v = o.value;
+    b.onclick = () => { sel.value = o.value; sel.dispatchEvent(new Event("change", { bubbles: true })); };
+    box.append(b);
+  }
+  sel.hidden = true; sel.after(box);
+});
+$("ui").addEventListener("change", refreshChips);
+$("ui").addEventListener("input", refreshChips);
+
+// Rail buttons open one settings sheet at a time; tap again (or ✕) to close.
+function openSheet(id) {
+  document.querySelectorAll(".sheet").forEach(sh => sh.hidden = sh.id !== id);
+  document.querySelectorAll(".rb[data-sheet]").forEach(b => b.classList.toggle("open", b.dataset.sheet === id));
+}
+document.querySelectorAll(".rb[data-sheet]").forEach(b => b.onclick = () =>
+  openSheet(b.classList.contains("open") ? null : b.dataset.sheet));
+document.querySelectorAll(".sheet .close").forEach(b => b.onclick = () => openSheet(null));
+// ⇄ moves the sheet (and the rail) to the other side so it doesn't cover the face.
+document.body.classList.toggle("swap", localStorage.getItem("fpcf-side") === "1");
+document.querySelectorAll(".sheet .side").forEach(b => b.onclick = () => {
+  const on = document.body.classList.toggle("swap");
+  localStorage.setItem("fpcf-side", on ? "1" : "0");
+});
+// While dragging a slider, the rest of the sheet turns see-through.
+let activeRow = null;
+document.addEventListener("pointerdown", e => {
+  if (!e.target.matches?.(".sheet input[type=range]")) return;
+  activeRow = e.target.closest(".row"); activeRow.classList.add("active");
+  document.body.classList.add("adjusting");
+});
+const endAdjust = () => {
+  if (!activeRow) return;
+  activeRow.classList.remove("active");
+  activeRow = null; document.body.classList.remove("adjusting");
+};
+addEventListener("pointerup", endAdjust); addEventListener("pointercancel", endAdjust);
+// Buttons fade when untouched for a while (if no sheet is open); any touch brings them back.
+let idleTimer = null;
+function wake() {
+  document.body.classList.remove("idle"); clearTimeout(idleTimer);
+  idleTimer = setTimeout(() => {
+    if ($("dispIdle").checked && !document.querySelector(".sheet:not([hidden])")) document.body.classList.add("idle");
+  }, 6000);
+}
+addEventListener("pointerdown", wake, true); wake();
+// Tapping the picture closes an open sheet.
+$("stage").addEventListener("click", () => openSheet(null));
+
+// ---- Saving settings ---------------------------------------------------------
+// Every control in the bar is saved in this browser automatically and restored
+// next time; named looks are kept alongside.
+const controls = [...document.querySelectorAll("#ui input, #ui select")]
+  .filter(el => el.id && el.id !== "looks" && el.id !== "maskSw");
+const getSettings = () => {
+  const st = { _maskOn: maskOn };
+  for (const el of controls) st[el.id] = el.type === "checkbox" ? el.checked : el.value;
+  return st;
+};
+const DEFAULTS = getSettings();
+function applySettings(st) {
+  for (const el of controls) {
+    if (!(el.id in st)) continue;
+    if (el.type === "checkbox") el.checked = !!st[el.id]; else el.value = st[el.id];
+  }
+  if ("_maskOn" in st && st._maskOn !== maskOn) $("toggle").click();
+  // refresh the labels and which controls are shown
+  document.querySelectorAll("#ui input[type=range]").forEach(r => r.dispatchEvent(new Event("input")));
+  updateSizeLabel();
+  document.querySelectorAll(".pop").forEach(el => el.hidden = $("effect").value !== "pop");
+  document.querySelectorAll(".dotsOnly").forEach(el => el.hidden = $("effect").value === "pixel");
+  syncOlBtn();
+  syncBgMode();
+  refreshChips();
+  applyFit();
+}
+const saveNow = () => { try { localStorage.setItem("fpcf-settings", JSON.stringify(getSettings())); } catch {} };
+$("ui").addEventListener("input", saveNow);
+$("ui").addEventListener("change", saveNow);
+$("toggle").addEventListener("click", saveNow);
+
+const loadLooks = () => { try { return JSON.parse(localStorage.getItem("fpcf-looks")) || {}; } catch { return {}; } };
+function refreshLooks(selected = "") {
+  const sel = $("looks"), looks = loadLooks();
+  sel.length = 1;
+  for (const name of Object.keys(looks).sort()) sel.add(new Option(name, name));
+  sel.value = selected;
+}
+$("looks").onchange = () => {
+  const st = loadLooks()[$("looks").value];
+  if (st) { applySettings(st); saveNow(); }
+};
+$("lookSave").onclick = () => {
+  const name = (prompt("Name for this look:", $("looks").value || "") || "").trim();
+  if (!name) return;
+  const looks = loadLooks(); looks[name] = getSettings();
+  localStorage.setItem("fpcf-looks", JSON.stringify(looks));
+  refreshLooks(name);
+};
+$("lookDel").onclick = () => {
+  const name = $("looks").value;
+  if (!name || !confirm(`Delete the look "${name}"?`)) return;
+  const looks = loadLooks(); delete looks[name];
+  localStorage.setItem("fpcf-looks", JSON.stringify(looks));
+  refreshLooks();
+};
+$("lookReset").onclick = () => { applySettings(DEFAULTS); saveNow(); refreshLooks(); };
+
+refreshLooks();
+applyFit();
+try {
+  const st = JSON.parse(localStorage.getItem("fpcf-settings"));
+  if (st) applySettings(st);
+} catch {}
+
+// ---- Wall mode -----------------------------------------------------------------
+// Keep the screen from sleeping while the art runs (re-asked when the page returns).
+let wakeLock = null;
+async function keepAwake() {
+  if (!$("dispWake").checked || !("wakeLock" in navigator) || !running) return;
+  try {
+    if (!wakeLock) {
+      wakeLock = await navigator.wakeLock.request("screen");
+      wakeLock.addEventListener("release", () => wakeLock = null);
+    }
+  } catch (e) { console.warn("Wake lock unavailable", e); }
+}
+$("dispWake").addEventListener("change", () => {
+  if ($("dispWake").checked) keepAwake(); else if (wakeLock) wakeLock.release();
+});
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState !== "visible" || !running) return;
+  keepAwake();
+  if (srcMode === "photo") { video.play().catch(() => {}); return; }
+  // Some tablets pause the camera in the background; make sure it's live again.
+  if (!stream || stream.getVideoTracks().every(t => t.readyState === "ended")) scheduleRestart();
+  else video.play().catch(() => {});
+});
+
+// Gallery mode: full screen, controls hidden. Tap the picture to bring up
+// "Show controls" / "Full screen" for a few seconds.
+let hintTimer = null;
+function applyFit() {
+  document.body.classList.toggle("fill", $("dispFit").value === "fill");
+  document.body.classList.toggle("fit", $("dispFit").value === "fit");
+}
+$("dispFit").addEventListener("change", applyFit);
+async function goFullscreen() {
+  try {
+    if (!document.fullscreenElement) await document.documentElement.requestFullscreen({ navigationUI: "hide" });
+  } catch (e) { console.warn("Full screen refused", e); }
+}
+function enterGallery(full = true) {
+  applyFit();
+  document.body.classList.add("gallery");
+  localStorage.setItem("fpcf-gallery", "1");
+  if (full) goFullscreen();
+}
+function exitGallery() {
+  document.body.classList.remove("gallery");
+  localStorage.setItem("fpcf-gallery", "0");
+  $("galleryHint").classList.add("hide");
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+}
+$("gallery").onclick = () => { openSheet(null); enterGallery(true); };
+$("ghShow").onclick = e => { e.stopPropagation(); exitGallery(); };
+$("ghFull").onclick = e => { e.stopPropagation(); goFullscreen(); hideHintSoon(); };
+function hideHintSoon() {
+  clearTimeout(hintTimer);
+  hintTimer = setTimeout(() => $("galleryHint").classList.add("hide"), 4000);
+}
+$("stage").addEventListener("click", () => {
+  if (!document.body.classList.contains("gallery")) return;
+  $("ghFull").hidden = !!document.fullscreenElement;
+  $("galleryHint").classList.remove("hide");
+  hideHintSoon();
+});
+
+// Start by itself if the camera was allowed before, and reopen in gallery mode
+// if asked to (as a home-screen app it's already full screen).
+(async () => {
+  if ($("dispGal").checked) enterGallery(false);
+  if (!$("dispAuto").checked) return;
+  try {
+    const perm = await navigator.permissions.query({ name: "camera" });
+    if (perm.state === "granted") startAll();
+  } catch {}
+})();
+
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+</script>
+</body>
+</html>
