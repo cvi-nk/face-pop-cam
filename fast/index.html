@@ -194,7 +194,7 @@
   <header><h2>Raised lines</h2><input id="lnOn" type="checkbox" class="sw" checked aria-label="Show Raised lines"><button class="ib side" title="Move panel to other side" aria-label="Move panel to other side">⇄</button><button class="ib close" aria-label="Close">✕</button></header>
     <div class="row"><span class="lbl"><span>Follow</span></span><select id="lnSrc" class="chips" aria-label="Follow"><option value="blocks">Colour blocks</option><option value="silhouette">Silhouette</option><option value="edges">Strong edges</option></select></div>
     <h3>Shape</h3>
-    <label class="row"><span class="lbl"><span>Amount</span><span class="val"></span></span><input id="lnAmt" type="range" min="1" max="200" value="10" data-fmt="pct"></label>
+    <label class="row"><span class="lbl"><span>Amount</span><span class="val"></span></span><input id="lnAmt" type="range" min="1" max="500" value="10" data-fmt="pct"></label>
     <label class="row"><span class="lbl"><span>Ignore short bits</span><span class="val"></span></span><input id="lnMin" type="range" min="0" max="400" value="120"></label>
     <label class="row"><span class="lbl"><span>Simplify</span><span class="val"></span></span><input id="lnBlur" type="range" min="0" max="16" value="6"></label>
     <label class="row"><span class="lbl"><span>Straighten</span><span class="val"></span></span><input id="lnStr" type="range" min="0" max="12" value="4"></label>
@@ -229,7 +229,7 @@
     <div class="row"><span class="lbl"><span>Where</span></span><select id="olArea" class="chips" aria-label="Where"><option value="all">Everywhere</option><option value="person">Person</option><option value="bg">Background</option></select></div>
     <div class="colours"><label>Colour<input id="olCol" type="color" value="#111111"></label></div>
     <label class="row"><span class="lbl"><span>Thickness</span><span class="val"></span></span><input id="olW" type="range" min="1" max="12" value="3"></label>
-    <label class="row"><span class="lbl"><span>Detail</span><span class="val"></span></span><input id="olDet" type="range" min="1" max="100" value="50"></label>
+    <label class="row"><span class="lbl"><span>Detail</span><span class="val"></span></span><input id="olDet" type="range" min="1" max="200" value="50"></label>
     <label class="row"><span class="lbl"><span>Smoothing</span><span class="val"></span></span><input id="olBlur" type="range" min="0" max="8" value="0"></label>
     <label class="row"><span class="lbl"><span>Flow</span><span class="val"></span></span><input id="olSm" type="range" min="0" max="10" value="4"></label>
     <label class="row"><span class="lbl"><span>Ignore short bits</span><span class="val"></span></span><input id="olMin" type="range" min="0" max="200" value="20"></label>
@@ -297,7 +297,7 @@ import { FaceLandmarker, ImageSegmenter, FilesetResolver } from
   "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
 
 const WASM = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm";
-const APP_VERSION = "fast-2026-12-09a";   // bump on every release
+const APP_VERSION = "fast-2026-12-12a";   // bump on every release
 // This is the fast copy: it keeps its own settings (fpcf-*). On its first run
 // it starts from the original app's settings, looks and photo.
 try {
@@ -970,7 +970,7 @@ function computeRaisedLines() {
     const hist = new Uint32Array(256), hs = 255 / maxM;
     for (let y = bd; y < h - bd; y++) for (let x = bd; x < w - bd; x++) {
       const i = y * w + x, m = M[i];
-      if (m < 8) continue;
+      if (m < 3) continue;          // faint edges can count too at high Amount
       const ax = Math.abs(GX[i]), ay = Math.abs(GY[i]);
       let a, b;
       if (ay <= ax * 0.414) { a = i - 1; b = i + 1; }
@@ -1474,7 +1474,8 @@ function computeOutlines() {
   for (let i = 0, j = 0; i < n; i++, j += 4) L[i] = 0.299 * d[j] + 0.587 * d[j + 1] + 0.114 * d[j + 2];
 
   // Edges: brightness change above a threshold set by Detail.
-  const thr = 12 + (100 - +$("olDet").value) * 1.1;
+  // Detail 1–100 as before; 100–200 goes on to pick up much fainter edges.
+  const det = +$("olDet").value, thr = det <= 100 ? 12 + (100 - det) * 1.1 : 12 - (det - 100) * 0.09;
   const area = $("olArea").value, pm = personMask, useMask = area !== "all" && pm;
   // Smoothing spreads each edge out, so measure the change across a matching
   // distance (otherwise smoothed edges fall under the threshold and vanish),
