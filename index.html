@@ -296,7 +296,7 @@ import { FaceLandmarker, ImageSegmenter, FilesetResolver } from
   "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
 
 const WASM = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm";
-const APP_VERSION = "2026-12-17c";   // bump on every release
+const APP_VERSION = "2026-12-17d";   // bump on every release
 
 // Version check: fetch the page fresh (skipping every cache) and compare.
 document.getElementById("verNow").textContent = APP_VERSION;
@@ -1702,14 +1702,16 @@ function updateZoom() {
   const W = out.width, H = out.height;
   if (frOn()) {                         // auto-frame: the crop comes from the framing
     const c = frCrop(performance.now());
-    if (!c || c.w >= video.videoWidth - 0.5) { rawSrc = video; return; }
     if (zoomCv.width !== W || zoomCv.height !== H) { zoomCv.width = W; zoomCv.height = H; }
+    if (!c) { zoomCtx.drawImage(video, 0, 0, W, H); rawSrc = zoomCv; return; }
     zoomCtx.imageSmoothingEnabled = true; zoomCtx.imageSmoothingQuality = "high";
     zoomCtx.drawImage(video, c.x, c.y, c.w, c.w * video.videoHeight / video.videoWidth, 0, 0, W, H);
     rawSrc = zoomCv; return;
   }
-  const z = +$("zoom").value / 100;
-  if (z <= 1.001) { rawSrc = video; return; }
+  // Always work from a copy of the frame at the canvas size, zoomed or not.
+  // Handing the video element straight to the face/cut-out/hair models could
+  // leave their masks out of line with the picture on some webcams.
+  const z = Math.max(1, +$("zoom").value / 100);
   if (zoomCv.width !== W || zoomCv.height !== H) { zoomCv.width = W; zoomCv.height = H; }
   const vw = video.videoWidth, vh = video.videoHeight, sw = vw / z, sh = vh / z;
   const py = +$("zoomY").value / 100;                                  // pan, -1..1
@@ -1883,7 +1885,7 @@ function updateSource() {
 }
 function drawFrame() {
   if (video.readyState >= 2 && video.videoWidth) {
-    if (out.width !== video.videoWidth) {
+    if (out.width !== video.videoWidth || out.height !== video.videoHeight) {   // camera size can change
       out.width = video.videoWidth; out.height = video.videoHeight;
     }
     if (capOn() && capState === "show" &&
