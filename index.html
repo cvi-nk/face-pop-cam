@@ -256,6 +256,8 @@
   <header><h2>Saved looks</h2><button class="ib side" title="Move panel to other side" aria-label="Move panel to other side">⇄</button><button class="ib close" aria-label="Close">✕</button></header>
     <div class="row"><select id="looks"><option value="">(choose a saved look)</option></select></div>
     <div class="btns"><button id="lookSave">Save current as…</button><button id="lookDel">Delete look</button><button id="lookReset">Reset to defaults</button></div>
+    <div class="btns"><button id="lookCopy">Copy settings</button><button id="lookPaste">Paste settings</button></div>
+    <p style="font-size:13px;opacity:.75;line-height:1.4;margin:0">Copy settings puts the current look on the clipboard as text, to send to someone or to another device. Paste settings applies a copied look here (save it with "Save current as…" to keep it as a named look).</p>
 </section>
 <section id="sDisp" class="sheet" hidden>
   <header><h2>Display & wall mode</h2><button class="ib side" title="Move panel to other side" aria-label="Move panel to other side">⇄</button><button class="ib close" aria-label="Close">✕</button></header>
@@ -294,7 +296,7 @@ import { FaceLandmarker, ImageSegmenter, FilesetResolver } from
   "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
 
 const WASM = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm";
-const APP_VERSION = "2026-12-17a";   // bump on every release
+const APP_VERSION = "2026-12-17b";   // bump on every release
 
 // Version check: fetch the page fresh (skipping every cache) and compare.
 document.getElementById("verNow").textContent = APP_VERSION;
@@ -2204,6 +2206,20 @@ $("lookDel").onclick = () => {
   refreshLooks();
 };
 $("lookReset").onclick = () => { applySettings(DEFAULTS); saveNow(); refreshLooks(); };
+// Settings as text: to move a look to another device, or to send it on.
+$("lookCopy").onclick = async () => {
+  const txt = JSON.stringify(getSettings());
+  try { await navigator.clipboard.writeText(txt); alert("Settings copied. Paste them wherever you need them."); }
+  catch { prompt("Copy this text (select all, then copy):", txt); }
+};
+$("lookPaste").onclick = async () => {
+  let txt = "";
+  try { txt = await navigator.clipboard.readText(); } catch {}
+  if (!txt || txt.trim()[0] !== "{") txt = prompt("Paste the copied settings here:") || "";
+  if (!txt.trim()) return;
+  try { const st = JSON.parse(txt); applySettings(st); saveNow(); refreshLooks(); alert("Settings applied."); }
+  catch { alert("That doesn't look like copied settings."); }
+};
 
 refreshLooks();
 applyFit();
