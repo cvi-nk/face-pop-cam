@@ -296,7 +296,7 @@ import { FaceLandmarker, ImageSegmenter, FilesetResolver } from
   "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
 
 const WASM = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm";
-const APP_VERSION = "2026-12-17b";   // bump on every release
+const APP_VERSION = "2026-12-17c";   // bump on every release
 
 // Version check: fetch the page fresh (skipping every cache) and compare.
 document.getElementById("verNow").textContent = APP_VERSION;
@@ -2158,7 +2158,10 @@ const getSettings = () => {
   for (const el of controls) st[el.id] = el.type === "checkbox" ? el.checked : el.value;
   return st;
 };
-const DEFAULTS = getSettings();
+// The app's own default look (chosen by the owner, 2026-12-17). Zoom and pan
+// are left out: they depend on how each camera is placed.
+const DEFAULT_LOOK = {"_maskOn":true,"effect":"pop","mode":"all","size":"7","dotH":"35","dotSh":"27","dotFl":"18","popShadow":"both","popK":"262","inkLevel":"63","inkLevelBg":"22","inkFaceArea":"face","hsvOn":true,"hsvH":"-10","hsvS":"249","hsvV":"96","hsvC":"162","bgOn":true,"bgMode":"orig","bgOp":"81","bgSoft":"1","bgSoftLn":"lines","bgK":"24","bgBlur":"0","bgPix":"1","bgTint":"50","bgAmt":"50","bgShift":"-16","bgEdge":"39","bg1":"#1d3557","bg2":"#e63946","bg3":"#f4c95d","lnOn":true,"lnSrc":"edges","lnAmt":"355","lnMin":"59","lnBlur":"2","lnStr":"1","lnSm":"1","lnW":"0.4","lnBev":"7","lnH":"30","lnSd":"3","lnSb":"4","lnSa":"65","lnAvoid":false,"lnGap":"9","lnOvl":"60","hrOn":true,"hrArea":"hair","hrC1":"#000000","hrC2":"#3ec6d8","hrC3":"#eef2f2","hrDepth":"49","hrShine":"75","hrBlur":"0","hrDark":"17","hrTint":"29","hrRim":"7","hrOp":"100","olOn":true,"olArea":"all","olCol":"#050505","olW":"1","olDet":"124","olBlur":"2","olSm":"4","olMin":"54","olOp":"87","olTop":true,"wsOn":true,"wsCol":"#03fc41","wsAmt":"6","wsMode":"color","palette":"custom","colSat":"57","colC":"#00ffff","colM":"#ff00ff","colY":"#ffff00","colK":"#141414","colPaper":"#b6f0fc","colPaperBg":"#dff37c","colInk":"#121014","lnCol":"#e7dfdf","paperArea":"person","dispFit":"fill","capMode":"live","capBox":"46","capHold":"800","capShow":"60","frFill":"80","frShow":"10","mTarget":"paper","mOffX":"2","mOffY":"2","mDelay":"0","mTrail":"0","dispAuto":true,"dispGal":true,"dispWake":true,"dispIdle":true};
+const DEFAULTS = { ...getSettings(), ...DEFAULT_LOOK };
 function applySettings(st) {
   for (const el of controls) {
     if (!(el.id in st)) continue;
@@ -2225,8 +2228,8 @@ refreshLooks();
 applyFit();
 try {
   const st = JSON.parse(localStorage.getItem("fpc-settings"));
-  if (st) applySettings(st);
-} catch {}
+  applySettings(st || DEFAULTS);          // first visit: start with the default look
+} catch { applySettings(DEFAULTS); }
 
 // ---- Wall mode -----------------------------------------------------------------
 // Keep the screen from sleeping while the art runs (re-asked when the page returns).
