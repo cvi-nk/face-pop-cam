@@ -138,6 +138,7 @@
   <button id="rLn" class="rb layer" data-sheet="sLn" data-layer="lnOn"><svg viewBox="0 0 24 24"><path d="M3 17l6-8 4 5 3-4 5 7"/><path d="M3 20l6-8 4 5 3-4 5 7" opacity=".45"/></svg>Raised</button>
   <button id="rHr" class="rb layer" data-sheet="sHr" data-layer="hrOn"><svg viewBox="0 0 24 24"><path d="M6 21c-1-6 0-12 6-16 6 4 7 10 6 16"/><path d="M9 20c0-5 1-9 3-12M15 20c0-5-1-9-3-12"/></svg>Hair</button>
   <button id="rOl" class="rb layer" data-sheet="sOl" data-layer="olOn"><svg viewBox="0 0 24 24"><path d="M12 3c4 0 7 3 7 7 0 5-4 8-7 11-3-3-7-6-7-11 0-4 3-7 7-7z"/></svg>Outline</button>
+  <button id="rEye" class="rb layer" data-sheet="sEye" data-layer="eyOn"><svg viewBox="0 0 24 24"><path d="M2 12s4-6 10-6 10 6 10 6-4 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path d="M5 5c2-1.5 4-2 7-2s5 .5 7 2"/></svg>Eyes</button>
   <button id="rWs" class="rb layer" data-sheet="sWs" data-layer="wsOn"><svg viewBox="0 0 24 24"><path d="M12 3s6 7 6 11a6 6 0 0 1-12 0c0-4 6-11 6-11z"/></svg>Wash</button>
   <button id="rCol" class="rb" data-sheet="sCol"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="8" cy="10" r="1.3" fill="currentColor"/><circle cx="12" cy="7.5" r="1.3" fill="currentColor"/><circle cx="16" cy="10" r="1.3" fill="currentColor"/><path d="M12 21c-1.5 0-2-1-2-2s1-2 2-2h2a3 3 0 0 0 3-3"/></svg>Colours</button>
   <div class="sep"></div>
@@ -238,6 +239,22 @@
     <label class="row"><span class="lbl"><span>Opacity</span><span class="val"></span></span><input id="olOp" type="range" min="10" max="100" value="100" data-fmt="pct1"></label>
     <label class="check"><input id="olTop" type="checkbox" class="sw" checked> <span>Draw above the wash</span></label>
 </section>
+<section id="sEye" class="sheet" hidden>
+  <header><h2>Eyes</h2><input id="eyOn" type="checkbox" class="sw" checked aria-label="Show Eyes"><button class="ib side" title="Move panel to other side" aria-label="Move panel to other side">⇄</button><button class="ib close" aria-label="Close">✕</button></header>
+    <p style="font-size:13px;opacity:.75;line-height:1.4;margin:0 0 4px">Adds finer detail in a soft zone around each eye and eyebrow: smaller dots, more outline and raised-line detail. Faces far from the camera get less, because their eyes are too small to show it.</p>
+    <h3>Zone</h3>
+    <label class="row"><span class="lbl"><span>Zone size</span><span class="val"></span></span><input id="eyZone" type="range" min="0" max="100" value="35" data-fmt="pct1"></label>
+    <label class="row"><span class="lbl"><span>Feather</span><span class="val"></span></span><input id="eyFeather" type="range" min="0" max="100" value="50" data-fmt="pct1"></label>
+    <label class="check"><input id="eyShow" type="checkbox" class="sw"> <span>Show the zone (for setting up)</span></label>
+    <h3>Detail</h3>
+    <label class="row"><span class="lbl"><span>Eye dot size</span><span class="val"></span></span><input id="eyDot" type="range" min="30" max="100" value="55" data-fmt="pct1"></label>
+    <label class="row"><span class="lbl"><span>Outline detail</span><span class="val"></span></span><input id="eyOl" type="range" min="0" max="100" value="50" data-fmt="pct1"></label>
+    <label class="row"><span class="lbl"><span>Raised-line detail</span><span class="val"></span></span><input id="eyLn" type="range" min="0" max="100" value="50" data-fmt="pct1"></label>
+    <label class="row"><span class="lbl"><span>Eye line thickness</span><span class="val"></span></span><input id="eyW" type="range" min="20" max="100" value="60" data-fmt="pct1"></label>
+    <h3>Extras</h3>
+    <label class="check"><input id="eyIris" type="checkbox" class="sw" checked> <span>Iris ring</span></label>
+    <label class="check"><input id="eyCatch" type="checkbox" class="sw" checked> <span>Catchlight</span></label>
+</section>
 <section id="sWs" class="sheet" hidden>
   <header><h2>Wash</h2><input id="wsOn" type="checkbox" class="sw" checked aria-label="Show Wash"><button class="ib side" title="Move panel to other side" aria-label="Move panel to other side">⇄</button><button class="ib close" aria-label="Close">✕</button></header>
     <div class="colours"><label>Colour<input id="wsCol" type="color" value="#ff8a3d"></label></div>
@@ -298,7 +315,7 @@ import { FaceLandmarker, ImageSegmenter, FilesetResolver } from
   "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
 
 const WASM = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm";
-const APP_VERSION = "2026-12-19a";   // bump on every release
+const APP_VERSION = "2026-12-19b";   // bump on every release
 
 // Version check: fetch the page fresh (skipping every cache) and compare.
 document.getElementById("verNow").textContent = APP_VERSION;
@@ -327,7 +344,8 @@ const SEG_MODEL = "https://storage.googleapis.com/mediapipe-models/image_segment
 const MODEL = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task";
 
 const $ = id => document.getElementById(id);
-const video = $("cam"), out = $("out"), ctx = out.getContext("2d");
+const video = $("cam"), out = $("out");
+let ctx = out.getContext("2d");   // swapped briefly to an offscreen canvas for the fine eye dots
 const statusEl = $("status"), facesEl = $("faces");
 const tmp = document.createElement("canvas"), tctx = tmp.getContext("2d");
 
@@ -750,6 +768,151 @@ function maskFace(points, groups, block, padX, padY) {
   }
 }
 
+// ---- Eyes: finer detail around each eye and eyebrow ---------------------------
+// A soft zone (eye + eyebrow, convex hull, grown by Zone size, feathered) per
+// eye. Inside it the dots are smaller, outlines and raised lines pick up more
+// detail and are drawn thinner. Iris ring and catchlight come from the iris points.
+const loopOf = conns => {       // walk a closed ring of connections in order
+  const adj = new Map();
+  for (const c of conns) { (adj.get(c.start) || adj.set(c.start, []).get(c.start)).push(c.end); (adj.get(c.end) || adj.set(c.end, []).get(c.end)).push(c.start); }
+  const start = conns[0].start, loop = [start], seen = new Set(loop);
+  for (let cur = start; ;) { const nx = (adj.get(cur) || []).find(k => !seen.has(k)); if (nx === undefined) break; loop.push(nx); seen.add(nx); cur = nx; }
+  return loop;
+};
+const EYE_SIDES = [
+  { loop: loopOf(FaceLandmarker.FACE_LANDMARKS_LEFT_EYE), brow: idx(FaceLandmarker.FACE_LANDMARKS_LEFT_EYEBROW) },
+  { loop: loopOf(FaceLandmarker.FACE_LANDMARKS_RIGHT_EYE), brow: idx(FaceLandmarker.FACE_LANDMARKS_RIGHT_EYEBROW) },
+];
+const IRISES = [[468, 469, 470, 471, 472], [473, 474, 475, 476, 477]];   // centre first
+function hull(pts) {             // convex hull (monotone chain)
+  const P = pts.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const cr = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lo = [], up = [];
+  for (const p of P) { while (lo.length > 1 && cr(lo[lo.length - 2], lo[lo.length - 1], p) <= 0) lo.pop(); lo.push(p); }
+  for (let i = P.length - 1; i >= 0; i--) { const p = P[i]; while (up.length > 1 && cr(up[up.length - 2], up[up.length - 1], p) <= 0) up.pop(); up.push(p); }
+  return lo.slice(0, -1).concat(up.slice(0, -1));
+}
+const eyesOn = () => $("eyOn").checked && lastFaces.length > 0;
+let ezAt = -1, ezList = [], ezMasks = {};
+// Zones for this frame: [{hull, eye, ew, fade, feather, face}] in canvas pixels.
+function eyeZones() {
+  if (ezAt === lastTime) return ezList;
+  ezAt = lastTime; ezList = []; ezMasks = {};
+  const W = out.width, H = out.height, grow = 1 + +$("eyZone").value / 100 * 0.9;
+  lastFaces.forEach((p, fi) => {
+    if (!p || p.length < 468) return;
+    for (const sd of EYE_SIDES) {
+      const P = k => [p[k].x * W, p[k].y * H];
+      const eye = sd.loop.map(P), pts = eye.concat(sd.brow.map(P));
+      let x0 = Infinity, x1 = -Infinity;
+      for (const [x] of eye) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); }
+      const ew = x1 - x0, fade = Math.min(1, Math.max(0, (ew - 10) / 20));   // tiny far-away eyes: no boost
+      if (fade <= 0) continue;
+      let cx = 0, cy = 0; for (const [x, y] of pts) { cx += x; cy += y; } cx /= pts.length; cy /= pts.length;
+      const hl = hull(pts).map(([x, y]) => [cx + (x - cx) * grow, cy + (y - cy) * grow]);
+      ezList.push({ hull: hl, eye, ew, fade, feather: ew * +$("eyFeather").value / 100 * 0.5, face: fi, p });
+    }
+  });
+  return ezList;
+}
+// Bounding box of each face's zones (both eyes together, so one dot grid
+// covers them), padded by the feather.
+function eyeBoxes() {
+  const boxes = new Map();
+  for (const z of eyeZones()) {
+    const b = boxes.get(z.face) || { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+    for (const [x, y] of z.hull) { b.x0 = Math.min(b.x0, x - z.feather * 2); b.x1 = Math.max(b.x1, x + z.feather * 2); b.y0 = Math.min(b.y0, y - z.feather * 2); b.y1 = Math.max(b.y1, y + z.feather * 2); }
+    boxes.set(z.face, b);
+  }
+  return [...boxes.values()];
+}
+// Soft zone mask at w x h (scaled from the canvas): a canvas, and its alpha as bytes.
+function eyeMask(w, h) {
+  const key = w + "x" + h;
+  if (ezMasks[key]) return ezMasks[key];
+  const c = document.createElement("canvas"); c.width = w; c.height = h;
+  const g = c.getContext("2d", { willReadFrequently: true }), k = w / out.width;
+  g.fillStyle = "#fff";
+  for (const z of eyeZones()) {
+    g.filter = z.feather * k >= 0.5 ? `blur(${(z.feather * k).toFixed(1)}px)` : "none";
+    g.globalAlpha = z.fade;
+    g.beginPath(); z.hull.forEach(([x, y], q) => q ? g.lineTo(x * k, y * k) : g.moveTo(x * k, y * k)); g.closePath(); g.fill();
+  }
+  g.filter = "none"; g.globalAlpha = 1;
+  const id = g.getImageData(0, 0, w, h).data, a = new Uint8Array(w * h);
+  for (let i = 0; i < a.length; i++) a[i] = id[i * 4 + 3];
+  return (ezMasks[key] = { cv: c, a });
+}
+// Smaller dots in the zones: the effect is drawn again with a smaller size on
+// an offscreen canvas, then laid in through the soft mask.
+const eyFx = document.createElement("canvas");
+function eyeDots(block) {
+  const small = Math.max(2, Math.round(block * +$("eyDot").value / 100));
+  if (small >= block || !eyeZones().length) return;
+  const W = out.width, H = out.height;
+  if (eyFx.width !== W || eyFx.height !== H) { eyFx.width = W; eyFx.height = H; }
+  const ectx = eyFx.getContext("2d");
+  ectx.clearRect(0, 0, W, H);
+  const boxes = eyeBoxes(), main = ctx;
+  ctx = ectx;
+  try { for (const b of boxes) applyEffect(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0, small); }
+  finally { ctx = main; }
+  const m = eyeMask(Math.ceil(W / 2), Math.ceil(H / 2));
+  ectx.save(); ectx.globalCompositeOperation = "destination-in"; ectx.imageSmoothingEnabled = true;
+  ectx.drawImage(m.cv, 0, 0, W, H); ectx.restore();
+  ctx.drawImage(eyFx, 0, 0);
+}
+// Iris ring and catchlight, clipped to the eye opening. Skipped for closed
+// eyes, and where the eye is too dark and flat to see (sunglasses).
+const eyProbe = document.createElement("canvas"), eyProbeCtx = eyProbe.getContext("2d", { willReadFrequently: true });
+eyProbe.width = 12; eyProbe.height = 6;
+function eyeExtras() {
+  const iris = $("eyIris").checked, cat = $("eyCatch").checked, show = $("eyShow").checked;
+  const zs = eyeZones(), W = out.width, H = out.height;
+  if (show && zs.length) {
+    const m = eyeMask(Math.ceil(W / 2), Math.ceil(H / 2));
+    tmp.width = m.cv.width; tmp.height = m.cv.height;
+    tctx.drawImage(m.cv, 0, 0); tctx.globalCompositeOperation = "source-in";
+    tctx.fillStyle = "#ff00d4"; tctx.fillRect(0, 0, tmp.width, tmp.height); tctx.globalCompositeOperation = "source-over";
+    ctx.save(); ctx.globalAlpha = 0.45; ctx.drawImage(tmp, 0, 0, W, H); ctx.restore();
+  }
+  if (!iris && !cat) return;
+  const fx = out.classList.contains("mirror") ? -1 : 1;
+  for (const z of zs) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, cx = 0, cy = 0;
+    for (const [x, y] of z.eye) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); cx += x; cy += y; }
+    cx /= z.eye.length; cy /= z.eye.length;
+    if ((y1 - y0) < 0.18 * z.ew) continue;                       // eye closed
+    // the iris whose centre is nearest this eye
+    const ir = IRISES.map(I => I.map(k => [z.p[k].x * W, z.p[k].y * H]))
+      .sort((a, b) => Math.hypot(a[0][0] - cx, a[0][1] - cy) - Math.hypot(b[0][0] - cx, b[0][1] - cy))[0];
+    const [ix, iy] = ir[0];
+    const r = ir.slice(1).reduce((s, [x, y]) => s + Math.hypot(x - ix, y - iy), 0) / 4;
+    if (r < 1.5) continue;
+    // sunglasses: the eye opening is dark and flat
+    eyProbeCtx.drawImage(rawSrc, x0, y0, Math.max(1, x1 - x0), Math.max(1, y1 - y0), 0, 0, 12, 6);
+    const d = eyProbeCtx.getImageData(0, 0, 12, 6).data;
+    let lo = 255, hi = 0;
+    for (let j = 0; j < d.length; j += 4) { const L = 0.299 * d[j] + 0.587 * d[j + 1] + 0.114 * d[j + 2]; lo = Math.min(lo, L); hi = Math.max(hi, L); }
+    if (hi - lo < 28 && hi < 90) continue;
+    ctx.save();
+    ctx.beginPath(); z.eye.forEach(([x, y], q) => q ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.closePath(); ctx.clip();
+    ctx.globalAlpha = z.fade;
+    if (iris) {
+      ctx.strokeStyle = $("olCol").value;
+      ctx.lineWidth = Math.max(1, r * 0.16 * (+$("eyW").value / 60));
+      ctx.beginPath(); ctx.arc(ix, iy, r, 0, Math.PI * 2); ctx.stroke();
+    }
+    if (cat) {
+      const qx = ix - 0.38 * r * fx, qy = iy - 0.38 * r, cr = Math.max(1.2, 0.3 * r);   // top-left as seen on screen
+      const gr = ctx.createRadialGradient(qx, qy, 0, qx, qy, cr);
+      gr.addColorStop(0, "rgba(255,255,255,1)"); gr.addColorStop(0.6, "rgba(255,255,255,.95)"); gr.addColorStop(1, "rgba(255,255,255,0)");
+      ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(qx, qy, cr, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
+  }
+}
+
 // ---- Raised lines layer ----------------------------------------------------
 // 1. shrink + blur the frame (Simplify)   2. find edges, thin them to 1px
 // 3. keep only the strongest few % (Amount) and drop short scraps
@@ -836,6 +999,9 @@ function raisedLines() {
   const { L, GX, GY, M, S, F1, F2, F3, Q, Lab, A } = lb;
   for (let i = 0, j = 0; i < n; i++, j += 4)
     L[i] = 0.299 * d[j] + 0.587 * d[j + 1] + 0.114 * d[j + 2];
+  const eyZ = eyesOn() && eyeZones().length > 0, eyB = eyZ ? +$("eyLn").value / 100 : 0;
+  const EA = eyZ ? eyeMask(w, h).a : null;
+  if (eyB) { if (!lb.R || lb.R.length !== n) lb.R = new Float32Array(n); lb.R.set(L); }
 
   // What the lines follow: borders between the background's colour blocks,
   // the person's outline, or (the old way) the strongest light/dark edges.
@@ -925,6 +1091,43 @@ function raisedLines() {
     }
   }
 
+  // Eyes: inside the zones, add finer edges of their own (less Simplify), so
+  // lids, creases and brows show whatever the lines otherwise follow. The
+  // strongest share of the zone's pixels is kept, more with more detail.
+  if (eyB) {
+    const R = lb.R, rf = Math.round(blur * (1 - eyB) * 0.5);
+    let Lf = R;
+    if (rf > 0) { boxBlur(R, F1, F2, w, h, rf); boxBlur(F1, F3, F2, w, h, rf); Lf = F3; }
+    for (const b of eyeBoxes()) {
+      const x0 = Math.max(2, Math.floor(b.x0 * sc)), x1 = Math.min(w - 3, Math.ceil(b.x1 * sc));
+      const y0 = Math.max(2, Math.floor(b.y0 * sc)), y1 = Math.min(h - 3, Math.ceil(b.y1 * sc));
+      if (x1 <= x0 + 2 || y1 <= y0 + 2) continue;
+      for (let y = y0 - 1; y <= y1 + 1; y++) for (let x = x0 - 1; x <= x1 + 1; x++) {
+        const i = y * w + x;
+        const gx = Lf[i - w + 1] + 2 * Lf[i + 1] + Lf[i + w + 1] - Lf[i - w - 1] - 2 * Lf[i - 1] - Lf[i + w - 1];
+        const gy = Lf[i + w - 1] + 2 * Lf[i + w] + Lf[i + w + 1] - Lf[i - w - 1] - 2 * Lf[i - w] - Lf[i - w + 1];
+        GX[i] = gx; GY[i] = gy; M[i] = Math.abs(gx) + Math.abs(gy);
+      }
+      const cand = [];
+      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+        const i = y * w + x, m = M[i];
+        if (EA[i] < 90 || m < 6) continue;
+        const ax = Math.abs(GX[i]), ay = Math.abs(GY[i]);
+        let a, c;
+        if (ay <= ax * 0.414) { a = i - 1; c = i + 1; }
+        else if (ax <= ay * 0.414) { a = i - w; c = i + w; }
+        else if (GX[i] * GY[i] > 0) { a = i - w - 1; c = i + w + 1; }
+        else { a = i - w + 1; c = i + w - 1; }
+        if (m > M[a] && m >= M[c]) cand.push(i);
+      }
+      let zoneN = 0;
+      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (EA[y * w + x] >= 90) zoneN++;
+      const keepN = Math.round(zoneN * (0.03 + 0.17 * eyB));
+      cand.sort((a, c) => M[c] - M[a]);
+      for (let q = 0; q < Math.min(keepN, cand.length); q++) S[cand[q]] = 1;
+    }
+  }
+
   // Map where the outlines are (grown by the gap). Whole lines that mostly run
   // along an outline are dropped below; lines that only cross one stay.
   const avoid = src !== "silhouette" &&   // the silhouette is pushed clear instead
@@ -967,9 +1170,12 @@ function raisedLines() {
           if (k >= 0 && k < n && S[k] === 1) { S[k] = 2; Q[tail++] = k; }
         }
       }
-      let near = 0;
+      let near = 0, inEye = 0;
       if (avoid) for (let q = 0; q < tail; q++) if (A[Q[q]]) near++;
-      const keep = tail >= minLen && (!avoid || near <= tail * allow) ? 3 : 0;
+      if (eyB) for (let q = 0; q < tail; q++) if (EA[Q[q]] > 127) inEye++;
+      const eyeLine = inEye * 2 > tail;   // eye detail is short strokes, and sits close to the eye outlines
+      const keep = tail >= (eyeLine ? minLen * (1 - 0.85 * eyB) : minLen) &&
+                   (!avoid || near <= tail * (eyeLine ? Math.max(allow, 0.8) : allow)) ? 3 : 0;
       for (let q = 0; q < tail; q++) S[Q[q]] = keep;
     }
     for (let i = 0; i < n; i++) S[i] = S[i] === 3 ? 1 : 0;
@@ -1034,8 +1240,13 @@ function raisedLines() {
   if (sm) { lnOctx.lineJoin = "round"; lnOctx.lineCap = "round"; }
   else { lnOctx.lineJoin = "miter"; lnOctx.miterLimit = 6; lnOctx.lineCap = "square"; }
   lnOctx.strokeStyle = "#fff";
+  const eyeW = +$("eyW").value / 100;
+  const isEye = c => EA && EA[c[c.length >> 1][1] * w + c[c.length >> 1][0]] > 127;
+  for (const pass of EA ? [false, true] : [false]) {
+  if (pass) lnOctx.lineWidth = Math.max(0.6, +$("lnW").value * 2.5 * eyeW);
   lnOctx.beginPath();
   for (const c of chains) {
+    if (EA && isEye(c) !== pass) continue;
     const pts = simplify(smooth(c)), P = q => [pts[q][0] + 0.5, pts[q][1] + 0.5];
     lnOctx.moveTo(...P(0));
     if (sm && pts.length > 2) {
@@ -1048,6 +1259,7 @@ function raisedLines() {
     } else for (let q = 1; q < pts.length; q++) lnOctx.lineTo(...P(q));
   }
   lnOctx.stroke();
+  }
   lnOctx.setTransform(1, 0, 0, 1, 0, 0);
   const img = lnOctx.getImageData(0, 0, w2, h2), o = img.data;
 
@@ -1405,6 +1617,10 @@ function computeOutlines() {
   // Detail 1–100 as before; 100–200 goes on to pick up much fainter edges.
   const det = +$("olDet").value, thr = det <= 100 ? 12 + (100 - det) * 1.1 : 12 - (det - 100) * 0.09;
   const area = $("olArea").value, pm = personMask, useMask = area !== "all" && pm;
+  // Eyes: lower threshold (more detail) inside the soft eye zones.
+  const eyZ = eyesOn() && eyeZones().length > 0, eyB = eyZ ? +$("eyOl").value / 100 : 0;
+  const w4 = Math.ceil(w / 4), EA = eyZ ? eyeMask(w4, Math.ceil(h / 4)).a : null;
+  const thrEye = Math.max(2.5, thr * (1 - 0.8 * eyB));
   // Smoothing spreads each edge out, so measure the change across a matching
   // distance (otherwise smoothed edges fall under the threshold and vanish),
   // then keep only the centre line of each wider edge.
@@ -1421,7 +1637,8 @@ function computeOutlines() {
       }
       const gx = L[i + st] - L[i - st], gy = L[i + st * w] - L[i - st * w];
       const m = Math.abs(gx) + Math.abs(gy);
-      if (m > thr) { M[i] = m; E[i] = Math.abs(gx) >= Math.abs(gy) ? 1 : 4; }
+      const ea = eyB ? EA[(y >> 2) * w4 + (x >> 2)] / 255 : 0;
+      if (m > (ea ? thr + (thrEye - thr) * ea : thr)) { M[i] = m; E[i] = Math.abs(gx) >= Math.abs(gy) ? 1 : 4; }
     }
   }
   if (st > 1) {
@@ -1446,7 +1663,9 @@ function computeOutlines() {
           if (k >= 0 && k < n && E[k] === 1) { E[k] = 2; Q[tail++] = k; }
         }
       }
-      const keep = tail >= minLen ? 3 : 0;
+      let inEye = 0;
+      if (eyB) for (let q = 0; q < tail; q++) { const i = Q[q]; if (EA[(((i / w) | 0) >> 2) * w4 + ((i % w) >> 2)] > 127) inEye++; }
+      const keep = tail >= (inEye * 2 > tail ? minLen * (1 - 0.85 * eyB) : minLen) ? 3 : 0;   // eye detail is short strokes
       for (let q = 0; q < tail; q++) E[Q[q]] = keep;
     }
   }
@@ -1454,14 +1673,22 @@ function computeOutlines() {
   // smooth those, so drawOutlines can stroke clean anti-aliased curves.
   const fl = +$("olSm").value;
   ob.chains = fl ? traceOutlines(E, w, h, fl) : null;
+  // Eyes: chains inside the zones are drawn thinner.
+  const inZone = (x, y) => EA && EA[(Math.min(h - 1, Math.max(0, y | 0)) >> 2) * w4 + (Math.min(w - 1, Math.max(0, x | 0)) >> 2)] > 127;
+  ob.eyeChains = null;
+  if (ob.chains && EA) {
+    const a = [], b = [];
+    for (const c of ob.chains) { const m = c[c.length >> 1]; (inZone(m[0], m[1]) ? b : a).push(c); }
+    ob.chains = a; ob.eyeChains = b;
+  }
   // Thicken to the chosen width (round brush).
-  const r = +$("olW").value - 1;
-  const offs = [];
-  for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++)
-    if (dx * dx + dy * dy <= r * r + r) offs.push([dx, dy]);
+  const brush = r => { const o = []; for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) if (dx * dx + dy * dy <= r * r + r) o.push([dx, dy]); return o; };
+  const offsMain = brush(+$("olW").value - 1);
+  const offsEye = EA ? brush(Math.max(0, Math.round(+$("olW").value * +$("eyW").value / 100) - 1)) : offsMain;
   T.fill(0);
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     if (!E[y * w + x]) continue;
+    const offs = EA && EA[(y >> 2) * w4 + (x >> 2)] > 127 ? offsEye : offsMain;
     for (const [dx, dy] of offs) {
       const xx = x + dx, yy = y + dy;
       if (xx >= 0 && yy >= 0 && xx < w && yy < h) T[yy * w + xx] = 1;
@@ -1529,6 +1756,11 @@ function drawOutlines() {
     olOctx.lineJoin = "round"; olOctx.lineCap = "round";
     curvePath(olOctx, ob.chains, 0.5, 0.5);
     olOctx.stroke();
+    if (ob.eyeChains && ob.eyeChains.length) {
+      olOctx.lineWidth = Math.max(0.8, 2 * +$("olW").value * +$("eyW").value / 100);
+      curvePath(olOctx, ob.eyeChains, 0.5, 0.5);
+      olOctx.stroke();
+    }
   } else {
     const img = olOctx.createImageData(w, h), o = img.data;
     for (let i = 0, j = 0; i < n; i++, j += 4) if (T[i]) { o[j] = cr; o[j + 1] = cg; o[j + 2] = cb; o[j + 3] = 255; }
@@ -1938,6 +2170,7 @@ function drawFrame() {
         else for (const pts of faces)
           mode === "face" ? maskFace(pts, FACE, block, 0.05, 0.04)
                           : maskFace(pts, FEATURES, block, 0.25, 0.35);
+        if (eyesOn()) eyeDots(block);          // finer dots around the eyes
       }
       const ol = $("olOn").checked, olTop = $("olTop").checked, ln = $("lnOn").checked;
       const hr = $("hrOn").checked;
@@ -1957,6 +2190,7 @@ function drawFrame() {
       if (soft && softLines) blurBackground();
       if ($("wsOn").checked) washLayer();
       if (ol && olTop) drawOutlines();       // on top of everything
+      if (eyesOn()) eyeExtras();             // iris ring, catchlight
       trail();
       const fl = capOn() ? 1 - (now - capAt) / 300 : 0;   // quick flash when a still is taken
       if (fl > 0) { ctx.save(); ctx.globalAlpha = fl * 0.8; ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, out.width, out.height); ctx.restore(); }
