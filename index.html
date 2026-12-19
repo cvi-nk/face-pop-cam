@@ -254,6 +254,8 @@
     <h3>Extras</h3>
     <label class="check"><input id="eyIris" type="checkbox" class="sw" checked> <span>Iris ring</span></label>
     <label class="check"><input id="eyCatch" type="checkbox" class="sw" checked> <span>Catchlight</span></label>
+    <label class="row eyCat"><span class="lbl"><span>Catchlight size</span><span class="val"></span></span><input id="eyCatSz" type="range" min="10" max="80" value="30" data-fmt="pct1"></label>
+    <label class="row eyCat"><span class="lbl"><span>Catchlight opacity</span><span class="val"></span></span><input id="eyCatOp" type="range" min="10" max="100" value="100" data-fmt="pct1"></label>
 </section>
 <section id="sWs" class="sheet" hidden>
   <header><h2>Wash</h2><input id="wsOn" type="checkbox" class="sw" checked aria-label="Show Wash"><button class="ib side" title="Move panel to other side" aria-label="Move panel to other side">⇄</button><button class="ib close" aria-label="Close">✕</button></header>
@@ -315,7 +317,7 @@ import { FaceLandmarker, ImageSegmenter, FilesetResolver } from
   "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
 
 const WASM = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm";
-const APP_VERSION = "2026-12-19b";   // bump on every release
+const APP_VERSION = "2026-12-19c";   // bump on every release
 
 // Version check: fetch the page fresh (skipping every cache) and compare.
 document.getElementById("verNow").textContent = APP_VERSION;
@@ -798,7 +800,7 @@ let ezAt = -1, ezList = [], ezMasks = {};
 function eyeZones() {
   if (ezAt === lastTime) return ezList;
   ezAt = lastTime; ezList = []; ezMasks = {};
-  const W = out.width, H = out.height, grow = 1 + +$("eyZone").value / 100 * 0.9;
+  const W = out.width, H = out.height, grow = +$("eyZone").value / 100 * 0.6;
   lastFaces.forEach((p, fi) => {
     if (!p || p.length < 468) return;
     for (const sd of EYE_SIDES) {
@@ -808,9 +810,14 @@ function eyeZones() {
       for (const [x] of eye) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); }
       const ew = x1 - x0, fade = Math.min(1, Math.max(0, (ew - 10) / 20));   // tiny far-away eyes: no boost
       if (fade <= 0) continue;
-      let cx = 0, cy = 0; for (const [x, y] of pts) { cx += x; cy += y; } cx /= pts.length; cy /= pts.length;
-      const hl = hull(pts).map(([x, y]) => [cx + (x - cx) * grow, cy + (y - cy) * grow]);
-      ezList.push({ hull: hl, eye, ew, fade, feather: ew * +$("eyFeather").value / 100 * 0.5, face: fi, p });
+      // Grow outward from the eye's own centre by an even margin (a share of
+      // the eye's width), so there is as much room below the eye as above the brow.
+      let cx = 0, cy = 0; for (const [x, y] of eye) { cx += x; cy += y; } cx /= eye.length; cy /= eye.length;
+      const mg = ew * grow;
+      const hl = hull(pts).map(([x, y]) => { const dx = x - cx, dy = y - cy, l = Math.hypot(dx, dy) || 1; return [x + dx / l * mg, y + dy / l * mg]; });
+      // the brow pulls the hull up; make sure the lower lid gets the same margin
+      hl.push(...hull(eye).map(([x, y]) => { const dx = x - cx, dy = y - cy, l = Math.hypot(dx, dy) || 1; return [x + dx / l * mg, y + dy / l * mg]; }));
+      ezList.push({ hull: hull(hl), eye, ew, fade, feather: ew * +$("eyFeather").value / 100 * 0.5, face: fi, p });
     }
   });
   return ezList;
@@ -827,18 +834,43 @@ function eyeBoxes() {
   return [...boxes.values()];
 }
 // Soft zone mask at w x h (scaled from the canvas): a canvas, and its alpha as bytes.
+// The feather is our own blur (canvas blur filters are missing in some browsers,
+// which left hard edges): each zone is filled, blurred in its own box, and
+// the zones are combined. Built once per frame at quarter size, then scaled.
+function eyeMaskBase() {
+  if (ezMasks.base) return ezMasks.base;
+  const W = out.width, H = out.height, k = 0.25, w = Math.max(1, Math.ceil(W * k)), h = Math.max(1, Math.ceil(H * k));
+  const acc = new Float32Array(w * h), c = document.createElement("canvas"); c.width = w; c.height = h;
+  const g = c.getContext("2d", { willReadFrequently: true });
+  for (const z of eyeZones()) {
+    const r = Math.round(z.feather * k), pad = 3 * r + 2;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const [x, y] of z.hull) { x0 = Math.min(x0, x * k); x1 = Math.max(x1, x * k); y0 = Math.min(y0, y * k); y1 = Math.max(y1, y * k); }
+    x0 = Math.max(0, Math.floor(x0 - pad)); y0 = Math.max(0, Math.floor(y0 - pad));
+    x1 = Math.min(w, Math.ceil(x1 + pad)); y1 = Math.min(h, Math.ceil(y1 + pad));
+    const bw = x1 - x0, bh = y1 - y0;
+    if (bw < 2 || bh < 2) continue;
+    g.clearRect(0, 0, w, h); g.fillStyle = "#fff";
+    g.beginPath(); z.hull.forEach(([x, y], q) => q ? g.lineTo(x * k, y * k) : g.moveTo(x * k, y * k)); g.closePath(); g.fill();
+    const d = g.getImageData(x0, y0, bw, bh).data, A = new Float32Array(bw * bh);
+    for (let i = 0; i < A.length; i++) A[i] = d[i * 4 + 3] / 255;
+    if (r > 0) { const B = new Float32Array(A.length), T = new Float32Array(A.length); boxBlur(A, B, T, bw, bh, r); boxBlur(B, A, T, bw, bh, r); boxBlur(A, B, T, bw, bh, r); A.set(B); }
+    for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) {
+      const v = A[y * bw + x] * z.fade, j = (y + y0) * w + x + x0;
+      if (v > acc[j]) acc[j] = v;
+    }
+  }
+  const img = g.createImageData(w, h), o = img.data;
+  for (let i = 0; i < acc.length; i++) { o[i * 4] = o[i * 4 + 1] = o[i * 4 + 2] = 255; o[i * 4 + 3] = Math.round(acc[i] * 255); }
+  g.clearRect(0, 0, w, h); g.putImageData(img, 0, 0);
+  return (ezMasks.base = c);
+}
 function eyeMask(w, h) {
   const key = w + "x" + h;
   if (ezMasks[key]) return ezMasks[key];
-  const c = document.createElement("canvas"); c.width = w; c.height = h;
-  const g = c.getContext("2d", { willReadFrequently: true }), k = w / out.width;
-  g.fillStyle = "#fff";
-  for (const z of eyeZones()) {
-    g.filter = z.feather * k >= 0.5 ? `blur(${(z.feather * k).toFixed(1)}px)` : "none";
-    g.globalAlpha = z.fade;
-    g.beginPath(); z.hull.forEach(([x, y], q) => q ? g.lineTo(x * k, y * k) : g.moveTo(x * k, y * k)); g.closePath(); g.fill();
-  }
-  g.filter = "none"; g.globalAlpha = 1;
+  const base = eyeMaskBase(), c = document.createElement("canvas"); c.width = w; c.height = h;
+  const g = c.getContext("2d", { willReadFrequently: true });
+  g.imageSmoothingEnabled = true; g.drawImage(base, 0, 0, w, h);
   const id = g.getImageData(0, 0, w, h).data, a = new Uint8Array(w * h);
   for (let i = 0; i < a.length; i++) a[i] = id[i * 4 + 3];
   return (ezMasks[key] = { cv: c, a });
@@ -904,7 +936,9 @@ function eyeExtras() {
       ctx.beginPath(); ctx.arc(ix, iy, r, 0, Math.PI * 2); ctx.stroke();
     }
     if (cat) {
-      const qx = ix - 0.38 * r * fx, qy = iy - 0.38 * r, cr = Math.max(1.2, 0.3 * r);   // top-left as seen on screen
+      const cr = Math.max(1.2, r * +$("eyCatSz").value / 100), off = Math.min(0.38 * r, Math.max(0, r - cr));
+      const qx = ix - off * fx, qy = iy - off;   // top-left as seen on screen
+      ctx.globalAlpha = z.fade * +$("eyCatOp").value / 100;
       const gr = ctx.createRadialGradient(qx, qy, 0, qx, qy, cr);
       gr.addColorStop(0, "rgba(255,255,255,1)"); gr.addColorStop(0.6, "rgba(255,255,255,.95)"); gr.addColorStop(1, "rgba(255,255,255,0)");
       ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(qx, qy, cr, 0, Math.PI * 2); ctx.fill();
@@ -2312,6 +2346,8 @@ $("bgMode").addEventListener("change", syncBgMode); $("bgArea").addEventListener
 // Amount and Simplify only shape "Strong edges"; the gap/overlap sliders only
 // matter with Avoid outlines on (the silhouette is pushed out by the gap
 // instead of having lines dropped, so Overlap doesn't apply to it).
+function syncEyCat() { document.querySelectorAll(".eyCat").forEach(el => el.hidden = !$("eyCatch").checked); }
+$("eyCatch").addEventListener("change", syncEyCat); syncEyCat();
 function syncCapMode() {
   const m = $("capMode").value;
   document.querySelectorAll(".capStill").forEach(el => el.hidden = m !== "still");
@@ -2429,7 +2465,7 @@ function applySettings(st) {
   document.querySelectorAll(".pop").forEach(el => el.hidden = $("effect").value !== "pop");
   document.querySelectorAll(".dotsOnly").forEach(el => el.hidden = $("effect").value === "pixel");
   syncOlBtn();
-  syncBgMode(); syncLnMode(); syncCapMode();
+  syncBgMode(); syncLnMode(); syncCapMode(); syncEyCat();
   refreshChips();
   applyFit();
 }
