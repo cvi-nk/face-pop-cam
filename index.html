@@ -18,6 +18,8 @@
   canvas { width: 100vw; height: 100vh; object-fit: contain; display: block; }
   body.fill canvas { object-fit: cover; }
   canvas.mirror { transform: scaleX(-1); }
+  #hold { position: absolute; left: 0; top: 0; }
+  #hold[hidden] { display: none; }
   video { display: none; }
   #status { position: absolute; inset: 0; display: flex; align-items: center;
     justify-content: center; text-align: center; padding: 24px; font-size: 20px; line-height: 1.5; }
@@ -117,6 +119,7 @@
 <body>
 <div id="stage">
   <canvas id="out"></canvas>
+  <canvas id="hold" hidden></canvas>
   <div id="faces" hidden>Faces: 0</div>
   <div id="galleryHint" class="hide">
     <button id="ghShow">Show controls</button>
@@ -317,7 +320,7 @@ import { FaceLandmarker, ImageSegmenter, FilesetResolver } from
   "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
 
 const WASM = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm";
-const APP_VERSION = "2026-12-19c";   // bump on every release
+const APP_VERSION = "2026-12-19d";   // bump on every release
 
 // Version check: fetch the page fresh (skipping every cache) and compare.
 document.getElementById("verNow").textContent = APP_VERSION;
@@ -2036,7 +2039,7 @@ function eyeBox() {
 // view, the last frame stays up. Cuts are instant.
 const frOn = () => $("capMode").value === "frame";
 let frState = "watch", frT0 = 0, frTracks = [], frFaces = [];
-$("capMode").addEventListener("change", () => { frState = "watch"; frTracks = []; });
+$("capMode").addEventListener("change", () => { frState = "watch"; frTracks = []; if (typeof hold !== "undefined") hold.hidden = true; });
 // Pick whose turn it is among the people holding still right now.
 function frPick(now) {
   const hold = +$("capHold").value;
@@ -2060,6 +2063,29 @@ function frSnap(pick, live, now) {
   stillCtx.drawImage(zoomCv, c.x * k, c.y * k, c.w * k, ch * k, 0, 0, W, H);
   frFaces = live.map(f => f.map(q => ({ x: (q.x * vw - c.x) / c.w, y: (q.y * vh - c.y) / ch, z: q.z * vw / c.w })));
   pick.shown = now; frState = "show"; frT0 = now;
+  holdScreen(now);
+}
+// Auto-frame builds each new frame out of sight: the picture on screen is
+// copied to a canvas laid over it, and stays until the new frame has been
+// drawn a few times (cut-outs, hair and the rest have all caught up).
+const hold = $("hold"), holdCtx = hold.getContext("2d");
+let holdFrames = 0, holdAt = 0;
+function holdScreen(now) {
+  if (!out.width) return;
+  if (hold.width !== out.width || hold.height !== out.height) { hold.width = out.width; hold.height = out.height; }
+  if (hold.hidden) holdCtx.drawImage(out, 0, 0);   // already holding: keep the older picture up
+  hold.classList.toggle("mirror", out.classList.contains("mirror"));
+  hold.hidden = false; holdFrames = -1; holdAt = now;   // -1: the frame being drawn now is still the old one
+}
+function holdCheck(now) {
+  if (hold.hidden) return;
+  if (!frOn()) { hold.hidden = true; return; }
+  holdFrames++;
+  const need = 3 + (+$("mTrail").value > 0 ? 8 : 0);
+  const hairReady = !$("hrOn").checked || $("hrArea").value !== "hair" || !hairSeg || hairLast > holdAt;
+  if ((holdFrames >= need && hairReady && now - holdAt >= +$("mDelay").value) || now - holdAt > 6000) {
+    hold.hidden = true; frT0 = performance.now();   // the frame's time on screen starts now
+  }
 }
 // Eyes, eye distance and face size of one face, in camera pixels (full view).
 function faceInfo(p) {
@@ -2193,7 +2219,7 @@ function drawFrame() {
       if (fr) {
         frTrack(live, now);
         // next frame when the time is up (or straight away while nothing is framed yet)
-        if (frState !== "show" || now - frT0 >= +$("frShow").value * 1000) {
+        if (hold.hidden && (frState !== "show" || now - frT0 >= +$("frShow").value * 1000)) {
           const pick = frPick(now);
           if (pick) frSnap(pick, live, now);   // shows from the next drawn frame on
         }
@@ -2228,6 +2254,7 @@ function drawFrame() {
       trail();
       const fl = capOn() ? 1 - (now - capAt) / 300 : 0;   // quick flash when a still is taken
       if (fl > 0) { ctx.save(); ctx.globalAlpha = fl * 0.8; ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, out.width, out.height); ctx.restore(); }
+      holdCheck(now);
     }
   }
 }
