@@ -320,7 +320,7 @@ import { FaceLandmarker, ImageSegmenter, FilesetResolver } from
   "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
 
 const WASM = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm";
-const APP_VERSION = "2026-12-19d";   // bump on every release
+const APP_VERSION = "2026-12-19e";   // bump on every release
 
 // Version check: fetch the page fresh (skipping every cache) and compare.
 document.getElementById("verNow").textContent = APP_VERSION;
@@ -2094,8 +2094,12 @@ function faceInfo(p) {
   const rx = (p[362].x + p[263].x) / 2, ry = (p[362].y + p[263].y) / 2;
   let x0 = 1, y0 = 1, x1 = 0, y1 = 0;
   for (const k of FACE_LOOP) { const q = p[k]; x0 = Math.min(x0, q.x); x1 = Math.max(x1, q.x); y0 = Math.min(y0, q.y); y1 = Math.max(y1, q.y); }
+  // Which way the head is turned, in camera pixels: the nose tip's offset from
+  // the middle between the two cheek edges, as a share of face width
+  // (+ = the nose points to the right of the camera picture).
+  const mid = (p[234].x + p[454].x) / 2, fwid = Math.abs(p[454].x - p[234].x) || 1e-6;
   return { ex: (lx + rx) / 2 * vw, ey: (ly + ry) / 2 * vh, d: Math.hypot((lx - rx) * vw, (ly - ry) * vh) || 1,
-           fw: (x1 - x0) * vw, fh: (y1 - y0) * vh };
+           fw: (x1 - x0) * vw, fh: (y1 - y0) * vh, yaw: (p[1].x - mid) / fwid };
 }
 function frTrack(faces, now) {
   const seen = faces.map(faceInfo), used = new Set();
@@ -2122,9 +2126,15 @@ function frTarget(f) {
   const k = W / vw;                       // canvas pixels per camera pixel at full view
   let z = Math.min(fill * A.vh / f.fh, (fill + 0.05) * A.vw / f.fw) / k;   // camera zoom
   z = Math.max(1, Math.min(4, z));
-  let tx = land ? A.vx + A.vw * 0.618 : A.vx + A.vw / 2;
+  // Landscape: the face goes on the golden line on the side it looks away
+  // from, so it looks into the picture: looking right (as seen on screen)
+  // puts it on the left line, looking left puts it on the right line. A face
+  // looking straight ahead keeps the right line.
+  const mir = out.classList.contains("mirror");
+  const lookRight = (mir ? -f.yaw : f.yaw) > 0.04;                    // as seen on screen
+  let tx = land ? A.vx + A.vw * (lookRight ? 0.382 : 0.618) : A.vx + A.vw / 2;
   const ty = land ? A.vy + A.vh * 0.45 : A.vy + A.vh * 0.382;
-  if (out.classList.contains("mirror")) tx = W - tx;                 // as seen on screen
+  if (mir) tx = W - tx;                                               // back to canvas pixels
   // the eyes land at (tx, ty): canvas = (camera - crop corner) * z * k
   const cw = vw / z, ch = vh / z;
   const x = Math.max(0, Math.min(vw - cw, f.ex - tx / (z * k))), y = Math.max(0, Math.min(vh - ch, f.ey - ty / (z * k)));
