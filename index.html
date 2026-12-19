@@ -320,7 +320,7 @@ import { FaceLandmarker, ImageSegmenter, FilesetResolver } from
   "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
 
 const WASM = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm";
-const APP_VERSION = "2026-12-19e";   // bump on every release
+const APP_VERSION = "2026-12-19f";   // bump on every release
 
 // Version check: fetch the page fresh (skipping every cache) and compare.
 document.getElementById("verNow").textContent = APP_VERSION;
@@ -2069,13 +2069,13 @@ function frSnap(pick, live, now) {
 // copied to a canvas laid over it, and stays until the new frame has been
 // drawn a few times (cut-outs, hair and the rest have all caught up).
 const hold = $("hold"), holdCtx = hold.getContext("2d");
-let holdFrames = 0, holdAt = 0;
+let holdFrames = 0, holdAt = 0, frPending = null;
 function holdScreen(now) {
   if (!out.width) return;
   if (hold.width !== out.width || hold.height !== out.height) { hold.width = out.width; hold.height = out.height; }
   if (hold.hidden) holdCtx.drawImage(out, 0, 0);   // already holding: keep the older picture up
   hold.classList.toggle("mirror", out.classList.contains("mirror"));
-  hold.hidden = false; holdFrames = -1; holdAt = now;   // -1: the frame being drawn now is still the old one
+  hold.hidden = false; holdFrames = 0; holdAt = now;   // called once a frame is finished: the next one is the new picture
 }
 function holdCheck(now) {
   if (hold.hidden) return;
@@ -2231,7 +2231,8 @@ function drawFrame() {
         // next frame when the time is up (or straight away while nothing is framed yet)
         if (hold.hidden && (frState !== "show" || now - frT0 >= +$("frShow").value * 1000)) {
           const pick = frPick(now);
-          if (pick) frSnap(pick, live, now);   // shows from the next drawn frame on
+          // snap once this frame is fully drawn, so the cover shows a finished picture
+          if (pick) frPending = [pick, live];
         }
       }
       if (maskOn) {
@@ -2265,6 +2266,7 @@ function drawFrame() {
       const fl = capOn() ? 1 - (now - capAt) / 300 : 0;   // quick flash when a still is taken
       if (fl > 0) { ctx.save(); ctx.globalAlpha = fl * 0.8; ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, out.width, out.height); ctx.restore(); }
       holdCheck(now);
+      if (frPending) { const [pk, lv] = frPending; frPending = null; if (frOn()) frSnap(pk, lv, now); }
     }
   }
 }
