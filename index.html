@@ -319,7 +319,7 @@ import { FaceLandmarker, ImageSegmenter, FilesetResolver } from
   "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
 
 const WASM = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm";
-const APP_VERSION = "2026-12-19g";   // bump on every release
+const APP_VERSION = "2026-12-19h";   // bump on every release
 
 // Version check: fetch the page fresh (skipping every cache) and compare.
 document.getElementById("verNow").textContent = APP_VERSION;
@@ -2064,6 +2064,7 @@ function frSnap(pick, live, now) {
 // drawn a few times (cut-outs, hair and the rest have all caught up).
 const hold = $("hold"), holdCtx = hold.getContext("2d");
 let holdFrames = 0, holdAt = 0, frPending = null;
+let holdLead = 1000;   // how long building a frame takes (ms), learned as it goes
 function holdScreen(now) {
   if (!out.width) return;
   if (hold.width !== out.width || hold.height !== out.height) { hold.width = out.width; hold.height = out.height; }
@@ -2078,7 +2079,9 @@ function holdCheck(now) {
   const need = 3 + (+$("mTrail").value > 0 ? 8 : 0);
   const hairReady = !$("hrOn").checked || $("hrArea").value !== "hair" || !hairSeg || hairLast > holdAt;
   if ((holdFrames >= need && hairReady && now - holdAt >= +$("mDelay").value) || now - holdAt > 6000) {
-    hold.hidden = true; frT0 = performance.now();   // the frame's time on screen starts now
+    const t = performance.now();
+    holdLead = Math.min(6000, Math.max(200, holdLead * 0.5 + (t - holdAt) * 0.5));
+    hold.hidden = true; frT0 = t;   // the frame's time on screen starts now
   }
 }
 // Eyes, eye distance and face size of one face, in camera pixels (full view).
@@ -2223,7 +2226,9 @@ function drawFrame() {
       if (fr) {
         frTrack(live, now);
         // next frame when the time is up (or straight away while nothing is framed yet)
-        if (hold.hidden && (frState !== "show" || now - frT0 >= +$("frShow").value * 1000)) {
+        // start building the next one early, by about as long as a build takes,
+        // so it appears on time
+        if (hold.hidden && (frState !== "show" || now - frT0 >= +$("frShow").value * 1000 - holdLead)) {
           const pick = frPick(now);
           // snap once this frame is fully drawn, so the cover shows a finished picture
           if (pick) frPending = [pick, live];
