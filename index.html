@@ -268,12 +268,12 @@
     <label class="row"><span class="lbl"><span>Zoom left / right</span><span class="val"></span></span><input id="zoomX" type="range" min="-100" max="100" value="0"></label>
     <label class="row"><span class="lbl"><span>Zoom up / down</span><span class="val"></span></span><input id="zoomY" type="range" min="-100" max="100" value="0"></label>
     <h3>Capture</h3>
-    <div class="row"><span class="lbl"><span>Mode</span></span><select id="capMode" class="chips" aria-label="Capture mode"><option value="live">Live video</option><option value="still">Still photo when eyes are in the box</option><option value="frame">Auto-frame the first person to stand still</option></select></div>
+    <div class="row"><span class="lbl"><span>Mode</span></span><select id="capMode" class="chips" aria-label="Capture mode"><option value="live">Live video</option><option value="still">Still photo when eyes are in the box</option><option value="frame">Auto-frame people as they stand still, taking turns</option></select></div>
     <label class="row capStill"><span class="lbl"><span>Star spacing &amp; target size</span><span class="val"></span></span><input id="capBox" type="range" min="15" max="80" value="40" data-fmt="pct1"></label>
     <label class="row capAny"><span class="lbl"><span>Hold still for</span><span class="val"></span></span><input id="capHold" type="range" min="200" max="3000" step="100" value="800" data-fmt="ms"></label>
     <label class="row capStill"><span class="lbl"><span>Show the still for</span><span class="val"></span></span><input id="capShow" type="range" min="3" max="120" value="15" data-fmt="sec"></label>
     <label class="row capFrame"><span class="lbl"><span>Face size on screen</span><span class="val"></span></span><input id="frFill" type="range" min="40" max="95" value="80" data-fmt="pct1"></label>
-    <label class="row capFrame"><span class="lbl"><span>Show the framed face for</span><span class="val"></span></span><input id="frShow" type="range" min="3" max="60" value="10" data-fmt="sec"></label>
+    <label class="row capFrame"><span class="lbl"><span>Show each frame for</span><span class="val"></span></span><input id="frShow" type="range" min="1" max="60" value="10" data-fmt="sec"></label>
     <p class="capFrame" style="font-size:13px;opacity:.75;line-height:1.4;margin:0">Auto-frame shows the full camera view with your effects. The first person to hold still is zoomed in on, with their eyes on the golden ratio (right of centre on a landscape screen, above centre on a portrait one). The picture then freezes for the set time and zooms back out, ready for the next person who holds still. If several hold still at the same moment, the closest one wins. The Zoom sliders above don't apply in this mode. Zooming in far makes the picture softer.</p>
     <p class="capStill" style="font-size:13px;opacity:.75;line-height:1.4;margin:0">In still mode the screen shows the plain camera with two yellow stars. When someone holds their eyes on the stars, the app takes a still (kept in memory only, never saved) and shows it with all the effects, then goes back to the camera. The stars sit on the golden ratio: right of centre on a landscape screen, above centre on a portrait one.</p>
     <h3>Cut-out shadow &amp; echo</h3>
@@ -298,7 +298,7 @@ import { FaceLandmarker, ImageSegmenter, FilesetResolver } from
   "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
 
 const WASM = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm";
-const APP_VERSION = "2026-12-18a";   // bump on every release
+const APP_VERSION = "2026-12-19a";   // bump on every release
 
 // Version check: fetch the page fresh (skipping every cache) and compare.
 document.getElementById("verNow").textContent = APP_VERSION;
@@ -1718,15 +1718,12 @@ function frame() {
 const zoomCv = document.createElement("canvas"), zoomCtx = zoomCv.getContext("2d");
 let rawSrc = video;
 function updateZoom() {
-  if ((capOn() && capState === "show") || (frOn() && frState === "show")) { rawSrc = stillCv; return; }   // effects run on the still
+  if (capOn() && capState === "show") { rawSrc = stillCv; return; }   // effects run on the still
   const W = out.width, H = out.height;
-  if (frOn()) {                         // auto-frame: the crop comes from the framing
-    const c = frCrop(performance.now());
+  if (frOn()) {                         // auto-frame: zoomCv always holds the live full view (for watching faces)
     if (zoomCv.width !== W || zoomCv.height !== H) { zoomCv.width = W; zoomCv.height = H; }
-    if (!c) { zoomCtx.drawImage(video, 0, 0, W, H); rawSrc = zoomCv; return; }
-    zoomCtx.imageSmoothingEnabled = true; zoomCtx.imageSmoothingQuality = "high";
-    zoomCtx.drawImage(video, c.x, c.y, c.w, c.w * video.videoHeight / video.videoWidth, 0, 0, W, H);
-    rawSrc = zoomCv; return;
+    zoomCtx.drawImage(video, 0, 0, W, H);
+    rawSrc = frState === "show" ? stillCv : zoomCv; return;
   }
   // Always work from a copy of the frame at the canvas size, zoomed or not.
   // Handing the video element straight to the face/cut-out/hair models could
@@ -1765,22 +1762,38 @@ function eyeBox() {
   return { x: cx - bw / 2, y: cy - bh / 2, w: bw, h: bh };
 }
 // ---- Auto-frame ------------------------------------------------------------
-// Watch the full view; follow each face from frame to frame; the first one to
-// hold still is zoomed in on (eyes on the golden ratio), frozen for a while,
-// then the view zooms back out and waits for the next person to hold still.
+// Continuous framing. The live full view is watched all the time and each
+// face is followed from frame to frame. Someone who holds still is framed
+// (eyes on the golden ratio) and the frame is frozen for "Show each frame
+// for". Then the next frame is taken: people who are still take turns
+// (whoever waited longest goes next). If nobody is still, or nobody is in
+// view, the last frame stays up. Cuts are instant.
 const frOn = () => $("capMode").value === "frame";
-let frState = "watch", frT0 = 0, frTo = null, frTracks = [], frLast = null;
-const FR_IN = 900, FR_OUT = 700;          // glide times, ms
-$("capMode").addEventListener("change", () => { frState = "watch"; frTracks = []; frLast = null; });
-const ease = t => t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t);
-// Current crop {x, y, w} in camera pixels, or null for the full view.
-function frCrop(now) {
-  const vw = video.videoWidth, full = { x: 0, y: 0, w: vw };
-  if (!frTo || frState === "watch") return null;
-  const mix = (a, b, t) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, w: a.w + (b.w - a.w) * t });
-  if (frState === "in") return mix(full, frTo, ease((now - frT0) / FR_IN));
-  if (frState === "out") return mix(frTo, full, ease((now - frT0) / FR_OUT));
-  return frTo;
+let frState = "watch", frT0 = 0, frTracks = [], frFaces = [];
+$("capMode").addEventListener("change", () => { frState = "watch"; frTracks = []; });
+// Pick whose turn it is among the people holding still right now.
+function frPick(now) {
+  const hold = +$("capHold").value;
+  let pick = null;
+  for (const t of frTracks) {
+    if (t.seen !== now || now - t.since < hold) continue;
+    const a = t.shown ?? -Infinity, b = pick ? pick.shown ?? -Infinity : 0;
+    // longest since last shown wins; never shown: the first to hold still,
+    // and within 0.15 s of each other, the closest (biggest) face
+    if (!pick || a < b || (a === b && (t.since < pick.since - 150 || (Math.abs(t.since - pick.since) <= 150 && t.f.d > pick.f.d)))) pick = t;
+  }
+  return pick;
+}
+// Freeze the framing of one person from the live full view in zoomCv. The
+// live landmarks are mapped into the frame, so effects line up with it.
+function frSnap(pick, live, now) {
+  const W = out.width, H = out.height, c = frTarget(pick.f), vw = video.videoWidth, vh = video.videoHeight;
+  const ch = c.w * vh / vw, k = W / vw;
+  if (stillCv.width !== W || stillCv.height !== H) { stillCv.width = W; stillCv.height = H; }
+  stillCtx.imageSmoothingEnabled = true; stillCtx.imageSmoothingQuality = "high";
+  stillCtx.drawImage(zoomCv, c.x * k, c.y * k, c.w * k, ch * k, 0, 0, W, H);
+  frFaces = live.map(f => f.map(q => ({ x: (q.x * vw - c.x) / c.w, y: (q.y * vh - c.y) / ch, z: q.z * vw / c.w })));
+  pick.shown = now; frState = "show"; frT0 = now;
 }
 // Eyes, eye distance and face size of one face, in camera pixels (full view).
 function faceInfo(p) {
@@ -1807,19 +1820,7 @@ function frTrack(faces, now) {
     if (Math.hypot(f.ex - best.ax, f.ey - best.ay) > 0.15 * f.d) { best.ax = f.ex; best.ay = f.ey; best.since = now; }
     best.f = f; best.seen = now;
   }
-  frTracks = frTracks.filter(t => now - t.seen < 400);   // brief misses don't reset someone
-  const hold = +$("capHold").value;
-  // The person shown last waits their turn while anyone else is in view.
-  const here = frTracks.filter(t => t.seen === now);
-  const wasLast = t => frLast && Math.hypot(t.f.ex - frLast.ex, t.f.ey - frLast.ey) < frLast.d * 1.5;
-  const others = here.some(t => !wasLast(t));
-  let pick = null;
-  for (const t of here) {
-    if (now - t.since < hold || (others && wasLast(t))) continue;
-    // the first to hold still wins; within 0.15 s of each other, the closest (biggest) wins
-    if (!pick || t.since < pick.since - 150 || (Math.abs(t.since - pick.since) <= 150 && t.f.d > pick.f.d)) pick = t;
-  }
-  if (pick) { frTo = frTarget(pick.f); frLast = pick.f; frState = "in"; frT0 = now; }
+  frTracks = frTracks.filter(t => now - t.seen < 1500);  // brief misses don't reset someone's place in the queue
 }
 // Crop that makes the face fill most of the screen with the eyes on the
 // golden ratio: right of centre (landscape) or above centre (portrait).
@@ -1910,30 +1911,27 @@ function drawFrame() {
     }
     if (capOn() && capState === "show" &&
         (performance.now() - capAt > +$("capShow").value * 1000 || stillCv.width !== out.width)) capState = "aim";
-    if (frOn()) {                         // auto-frame timing
-      const t = performance.now();
-      if (frState === "show" && (t - frT0 > +$("frShow").value * 1000 || stillCv.width !== out.width)) { frState = "out"; frT0 = t; }
-      else if (frState === "out" && t - frT0 >= FR_OUT) { frState = "watch"; frTracks = []; }
-    }
+    if (frOn() && frState === "show" && stillCv.width !== out.width) { frState = "watch"; frTracks = []; }   // camera size changed
     updateZoom();
-    if (frOn() && frState === "in" && performance.now() - frT0 >= FR_IN) {
-      // zoomed in: freeze this framing (kept in memory only)
-      const W = out.width, H = out.height;
-      if (stillCv.width !== W || stillCv.height !== H) { stillCv.width = W; stillCv.height = H; }
-      stillCtx.drawImage(rawSrc, 0, 0, W, H);
-      frState = "show"; frT0 = capAt = performance.now(); rawSrc = stillCv;
-    }
     if (capOn() && capState !== "show") { aimFrame(); return; }
     updateSource();
     ctx.drawImage(camSrc, 0, 0, out.width, out.height);
     const now = performance.now();
     if (now > lastTime) {
       lastTime = now;
-      const res = landmarker.detectForVideo(rawSrc, now);
-      const faces = res.faceLandmarks || [];
+      const fr = frOn();
+      const live = (landmarker.detectForVideo(fr ? zoomCv : rawSrc, now).faceLandmarks) || [];
+      const faces = fr && frState === "show" ? frFaces : live;   // the frozen frame keeps its own landmarks
       lastFaces = faces;
-      facesEl.textContent = "Faces: " + faces.length;
-      if (frOn() && frState === "watch") frTrack(faces, now);
+      facesEl.textContent = "Faces: " + live.length;
+      if (fr) {
+        frTrack(live, now);
+        // next frame when the time is up (or straight away while nothing is framed yet)
+        if (frState !== "show" || now - frT0 >= +$("frShow").value * 1000) {
+          const pick = frPick(now);
+          if (pick) frSnap(pick, live, now);   // shows from the next drawn frame on
+        }
+      }
       if (maskOn) {
         const block = +$("size").value, mode = $("mode").value;
         if (mode === "all") applyEffect(0, 0, out.width, out.height, block);
@@ -1960,7 +1958,7 @@ function drawFrame() {
       if ($("wsOn").checked) washLayer();
       if (ol && olTop) drawOutlines();       // on top of everything
       trail();
-      const fl = capOn() || frOn() ? 1 - (now - capAt) / 300 : 0;   // quick flash when a still is taken
+      const fl = capOn() ? 1 - (now - capAt) / 300 : 0;   // quick flash when a still is taken
       if (fl > 0) { ctx.save(); ctx.globalAlpha = fl * 0.8; ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, out.width, out.height); ctx.restore(); }
     }
   }
