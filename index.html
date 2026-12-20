@@ -236,10 +236,11 @@
   <header><h2>Engrave</h2><input id="engOn" type="checkbox" class="sw" aria-label="Show Engrave"><button class="ib side" title="Move panel to other side" aria-label="Move panel to other side">⇄</button><button class="ib close" aria-label="Close">✕</button></header>
     <p style="font-size:13px;opacity:.75;line-height:1.4;margin:0 0 4px">Banknote-style engraving: fine lines that swell in the shadows, cross-hatching in the darks, and raised ink.</p>
     <div class="row"><span class="lbl"><span>Area</span></span><select id="engArea" class="chips" aria-label="Area"><option value="all">Whole picture</option><option value="person">Person only</option><option value="bg">Background only</option></select></div>
-    <div class="row"><span class="lbl"><span>Lines</span></span><select id="engForm" class="chips" aria-label="Lines"><option value="straight">Straight</option><option value="wave">Waving</option><option value="wrap">Wrapped around the face</option></select></div>
+    <div class="row"><span class="lbl"><span>Lines</span></span><select id="engForm" class="chips" aria-label="Lines"><option value="straight">Straight</option><option value="wave">Waving</option><option value="wrap">Wrapped around head &amp; body</option></select></div>
     <label class="row engCurve"><span class="lbl"><span>Follow form</span><span class="val"></span></span><input id="engWave" type="range" min="0" max="100" value="50" data-fmt="pct1"></label>
     <label class="row"><span class="lbl"><span>Line spacing</span><span class="val"></span></span><input id="engSpace" type="range" min="3" max="24" value="7"></label>
     <label class="row"><span class="lbl"><span>Angle</span><span class="val"></span></span><input id="engAngle" type="range" min="0" max="180" value="20" data-fmt="deg"></label>
+    <label class="row"><span class="lbl"><span>Detail</span><span class="val"></span></span><input id="engDetail" type="range" min="0" max="100" value="50" data-fmt="pct1"></label>
     <label class="row"><span class="lbl"><span>Line contrast</span><span class="val"></span></span><input id="engCon" type="range" min="40" max="250" value="110" data-fmt="pct1"></label>
     <label class="row"><span class="lbl"><span>Cross-hatching</span><span class="val"></span></span><input id="engHatch" type="range" min="0" max="100" value="50" data-fmt="pct1"></label>
     <label class="row"><span class="lbl"><span>Highlight dashes</span><span class="val"></span></span><input id="engDash" type="range" min="0" max="100" value="50" data-fmt="pct1"></label>
@@ -339,7 +340,7 @@ import { FaceLandmarker, ImageSegmenter, FilesetResolver } from
   "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
 
 const WASM = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm";
-const APP_VERSION = "2026-12-20c";   // bump on every release
+const APP_VERSION = "2026-12-20d";   // bump on every release
 
 // Version check: fetch the page fresh (skipping every cache) and compare.
 document.getElementById("verNow").textContent = APP_VERSION;
@@ -878,37 +879,104 @@ const engCv = document.createElement("canvas"), engCtx = engCv.getContext("2d", 
 const engOut = document.createElement("canvas"), engOctx = engOut.getContext("2d");
 const engMk = document.createElement("canvas"), engMkCtx = engMk.getContext("2d", { willReadFrequently: true });
 let eb = {}, guil = { key: "" };
-// Face depth map (pixels toward the camera) at quarter working size, from the face points.
-function engDepth(w, h) {
-  const q = 4, gw = Math.ceil(w / q), gh = Math.ceil(h / q), n = gw * gh;
-  if (!eb.dz || eb.dz.length !== n) { eb.dz = new Float32Array(n); eb.dw = new Float32Array(n); eb.dt = new Float32Array(n); eb.dd = new Float32Array(n); eb.dPrev = null; }
-  const Z = eb.dz, Wt = eb.dw, T = eb.dt, D = eb.dd;
-  Z.fill(0); Wt.fill(0);
-  let fw = 0;
-  for (const p of lastFaces) {
-    if (!p || p.length < 468) continue;
-    fw = Math.max(fw, Math.abs(p[454].x - p[234].x) * gw);
-    for (let k = 0; k < 468; k++) {
-      const x = Math.round(p[k].x * gw), y = Math.round(p[k].y * gh);
-      if (x < 0 || y < 0 || x >= gw || y >= gh) continue;
-      Z[y * gw + x] += -p[k].z * w; Wt[y * gw + x] += 1;     // z is in units of picture width
+// Face mesh triangles, worked out once from the library's mesh edges: every
+// three points that are all joined to each other make a triangle.
+const FACE_TRIS = (() => {
+  const adj = new Map();
+  for (const c of FaceLandmarker.FACE_LANDMARKS_TESSELATION) {
+    (adj.get(c.start) || adj.set(c.start, new Set()).get(c.start)).add(c.end);
+    (adj.get(c.end) || adj.set(c.end, new Set()).get(c.end)).add(c.start);
+  }
+  const tris = [], seen = new Set();
+  for (const [a, na] of adj) for (const b of na) if (b > a) for (const c of adj.get(b)) if (c > b && na.has(c)) {
+    const k = a + "," + b + "," + c; if (!seen.has(k)) { seen.add(k); tris.push(a, b, c); }
+  }
+  return tris;
+})();
+// Depth (pixels toward the camera) of the person at every working pixel, so
+// the engraved lines can be slices through a 3D shape:
+//  - body: the cut-out is "inflated" (the further inside the outline, the
+//    more it bulges), so shoulders, arms and clothes are rounded;
+//  - head: a rounded head shape fitted to the face covers hair and temples;
+//  - face: the face mesh is filled in triangle by triangle, so the nose,
+//    eye sockets, cheeks and lips have their real shape.
+function engDepth3D(w, h, M) {
+  const n = w * h;
+  if (!eb.D || eb.D.length !== n) { eb.D = new Float32Array(n); eb.Z = new Float32Array(n); eb.Dt = new Float32Array(n); eb.Dprev = null; }
+  const D = eb.D, Z = eb.Z;
+  D.fill(0);
+  let any = false;
+  if (M) {                                   // body: inside distance (two-pass chamfer), rounded profile
+    const dist = eb.Dt, BIG = 1e9;
+    for (let i = 0; i < n; i++) dist[i] = M[i] >= 0.5 ? BIG : 0;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const i = y * w + x; if (!dist[i]) continue;
+      let v = dist[i];
+      if (x > 0) v = Math.min(v, dist[i - 1] + 1);
+      if (y > 0) { v = Math.min(v, dist[i - w] + 1); if (x > 0) v = Math.min(v, dist[i - w - 1] + 1.414); if (x < w - 1) v = Math.min(v, dist[i - w + 1] + 1.414); }
+      dist[i] = x === 0 || y === 0 || x === w - 1 || y === h - 1 ? Math.min(v, 1) : v;
+    }
+    let maxD = 0;
+    for (let y = h - 1; y >= 0; y--) for (let x = w - 1; x >= 0; x--) {
+      const i = y * w + x; if (!dist[i]) continue;
+      let v = dist[i];
+      if (x < w - 1) v = Math.min(v, dist[i + 1] + 1);
+      if (y < h - 1) { v = Math.min(v, dist[i + w] + 1); if (x < w - 1) v = Math.min(v, dist[i + w + 1] + 1.414); if (x > 0) v = Math.min(v, dist[i + w - 1] + 1.414); }
+      dist[i] = v; if (v > maxD) maxD = v;
+    }
+    if (maxD > 2) {
+      // rounded, but with a gentle slope at the outline (a steep edge would crowd the lines)
+      const R = maxD * 0.7;
+      for (let i = 0; i < n; i++) { const t = Math.min(dist[i], R) / R; D[i] = R * 0.45 * t * (2 - t); }
+      any = true;
     }
   }
-  if (!fw) { D.fill(0); return { D, gw, gh, q }; }
-  const r = Math.max(1, Math.round(fw / 7));
-  for (const A of [Z, Wt]) { boxBlur(A, T, D, gw, gh, r); boxBlur(T, A, D, gw, gh, r); boxBlur(A, T, D, gw, gh, r); A.set(T); }
-  // depth relative to the face edge (so the lines meet the background smoothly), faded out at the edge
-  let zmin = Infinity;
-  for (let i = 0; i < n; i++) if (Wt[i] > 0.02) zmin = Math.min(zmin, Z[i] / Wt[i]);
-  let wmax = 0; for (let i = 0; i < n; i++) wmax = Math.max(wmax, Wt[i]);
-  for (let i = 0; i < n; i++) {
-    const a = Math.min(1, Wt[i] / (wmax * 0.25 + 1e-6));
-    D[i] = Wt[i] > 1e-4 ? (Z[i] / Wt[i] - zmin) * a * a * (3 - 2 * a) : 0;
+  for (const p of lastFaces) {
+    if (!p || p.length < 468) continue;
+    any = true;
+    // head: an ellipsoid around the face oval, a little taller (hair), turned with the head
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const k of FACE_LOOP) { const X = p[k].x * w, Y = p[k].y * h; x0 = Math.min(x0, X); x1 = Math.max(x1, X); y0 = Math.min(y0, Y); y1 = Math.max(y1, Y); }
+    const fwid = x1 - x0, fhei = y1 - y0;
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2 - fhei * 0.08, rx = fwid * 0.56, ry = fhei * 0.62, rz = rx * 0.95;
+    const roll = Math.atan2((p[263].y - p[33].y) * h, (p[263].x - p[33].x) * w), cr = Math.cos(roll), sr = Math.sin(roll);
+    const ell = (X, Y) => { const dx = X - cx, dy = Y - cy, u = (dx * cr + dy * sr) / rx, v = (-dx * sr + dy * cr) / ry, q = 1 - u * u - v * v; return q > 0 ? rz * q * (2 - q) * 0.8 : 0; };   // dome with a soft edge
+    // mesh depth, lined up with the head shape along the face edge
+    let off = 0;
+    for (const k of FACE_LOOP) off += ell(p[k].x * w, p[k].y * h) - (-p[k].z * w);
+    off /= FACE_LOOP.length;
+    const R = Math.max(rx, ry) * 1.05;
+    const bx0 = Math.max(0, Math.floor(cx - R)), bx1 = Math.min(w - 1, Math.ceil(cx + R)), by0 = Math.max(0, Math.floor(cy - R)), by1 = Math.min(h - 1, Math.ceil(cy + R));
+    for (let y = by0; y <= by1; y++) for (let x = bx0; x <= bx1; x++) Z[y * w + x] = -1;
+    for (let t = 0; t < FACE_TRIS.length; t += 3) {   // fill the mesh, nearest surface wins
+      const A = p[FACE_TRIS[t]], B = p[FACE_TRIS[t + 1]], Cc = p[FACE_TRIS[t + 2]];
+      const ax = A.x * w, ay = A.y * h, bx = B.x * w, by = B.y * h, qx = Cc.x * w, qy = Cc.y * h;
+      const az = -A.z * w + off, bz = -B.z * w + off, qz = -Cc.z * w + off;
+      const det = (by - qy) * (ax - qx) + (qx - bx) * (ay - qy);
+      if (Math.abs(det) < 1e-6) continue;
+      const tx0 = Math.max(0, Math.floor(Math.min(ax, bx, qx))), tx1 = Math.min(w - 1, Math.ceil(Math.max(ax, bx, qx)));
+      const ty0 = Math.max(0, Math.floor(Math.min(ay, by, qy))), ty1 = Math.min(h - 1, Math.ceil(Math.max(ay, by, qy)));
+      for (let y = ty0; y <= ty1; y++) for (let x = tx0; x <= tx1; x++) {
+        const l1 = ((by - qy) * (x - qx) + (qx - bx) * (y - qy)) / det, l2 = ((qy - ay) * (x - qx) + (ax - qx) * (y - qy)) / det, l3 = 1 - l1 - l2;
+        if (l1 < -0.01 || l2 < -0.01 || l3 < -0.01) continue;
+        const z = l1 * az + l2 * bz + l3 * qz, i = y * w + x;
+        if (z > Z[i]) Z[i] = z;
+      }
+    }
+    for (let y = by0; y <= by1; y++) for (let x = bx0; x <= bx1; x++) {
+      const i = y * w + x;
+      let hd = Z[i] >= 0 ? Z[i] : (M && M[i] < 0.4 ? 0 : ell(x, y));   // mesh inside the face, head shape around it
+      if (hd > D[i]) D[i] = hd;
+    }
   }
-  // a little smoothing over time, so the lines don't shimmer with the face points
-  if (eb.dPrev && eb.dPrev.length === n && rawSrc !== stillCv) for (let i = 0; i < n; i++) D[i] = eb.dPrev[i] + (D[i] - eb.dPrev[i]) * 0.5;
-  eb.dPrev = Float32Array.from(D);
-  return { D, gw, gh, q };
+  if (!any) return null;
+  // soften the seams (mesh edge, neck), keep the shape
+  boxBlur(D, eb.Dt, Z, w, h, 2); D.set(eb.Dt);
+  // a little smoothing over time in live video, so the lines don't shimmer
+  if (eb.Dprev && eb.Dprev.length === n && rawSrc !== stillCv) { const P = eb.Dprev; for (let i = 0; i < n; i++) D[i] = P[i] + (D[i] - P[i]) * 0.55; }
+  if (!eb.Dprev || eb.Dprev.length !== n) eb.Dprev = new Float32Array(n);
+  eb.Dprev.set(D);
+  return D;
 }
 // Guilloché: two families of wavy rings around the centre, crossing each
 // other like the rosettes on banknotes. Cached until the size or settings change.
@@ -945,7 +1013,8 @@ function engGuilloche(w, h, sp, col) {
   return a;
 }
 function engraveLayer() {
-  const W = out.width, H = out.height, sc = Math.min(1, 960 / Math.max(W, H));
+  // full camera size (up to 1280 px) so fine lines stay crisp
+  const W = out.width, H = out.height, sc = Math.min(1, 1280 / Math.max(W, H));
   const w = Math.round(W * sc), h = Math.round(H * sc), n = w * h;
   if (eb.n !== n) eb = { n, L: new Float32Array(n), B: new Float32Array(n), T: new Float32Array(n), C: new Float32Array(n), img: new ImageData(w, h) };
   const { L, B, T, C, img } = eb, o = img.data;
@@ -956,20 +1025,17 @@ function engraveLayer() {
   boxBlur(L, B, T, w, h, 1); L.set(B);                    // calm camera noise
   const sp = Math.max(2, +$("engSpace").value * w / 1280);   // line spacing in working pixels
   const form = $("engForm").value, fol = +$("engWave").value / 100;
-  // bending field: blurred picture (waving), plus face depth (wrapped)
-  let bend = null, dep = null;
-  if (form !== "straight" && fol > 0) {
-    const r = Math.max(2, Math.round(sp * 2.5));
-    boxBlur(L, B, T, w, h, r); boxBlur(B, T, C, w, h, r); boxBlur(T, B, C, w, h, r);
-    bend = B;                                              // 0..1
-    if (form === "wrap") dep = engDepth(w, h);
+  // Detail: local contrast, so eyes, brows and beard edges get lines of their own
+  const det = +$("engDetail").value / 100;
+  if (det > 0) {
+    const r = Math.max(3, Math.round(sp * 3));
+    boxBlur(L, B, T, w, h, r); boxBlur(B, T, C, w, h, r);
+    for (let i = 0; i < n; i++) { const v = L[i] + (L[i] - T[i]) * det * 1.6; L[i] = v < 0 ? 0 : v > 1 ? 1 : v; }
   }
-  const waveK = form === "wrap" ? fol * sp * 1.5 : fol * sp * 4;   // how far the lines move with the light
-  const wrapK = fol * 0.9;                                          // and with the face depth
   // person / background split
   const area = $("engArea").value, guilOn = $("engGuil").checked && area !== "person";
   let M = null;
-  if ((area !== "all" || guilOn) && personMask) {
+  if ((area !== "all" || guilOn || form === "wrap") && personMask) {
     engMk.width = w; engMk.height = h;
     engMkCtx.imageSmoothingEnabled = true; engMkCtx.filter = "none";
     engMkCtx.drawImage(maskCanvas(personMask), 0, 0, w, h);
@@ -977,6 +1043,17 @@ function engraveLayer() {
     M = eb.M && eb.M.length === n ? eb.M : (eb.M = new Float32Array(n));
     for (let i = 0; i < n; i++) M[i] = md[i * 4 + 3] / 255;
   }
+  // bending: waving follows a heavily blurred copy of the picture; wrapped
+  // slices through the 3D shape of head and body (with a gentle wave behind)
+  let bend = null, dep = null;
+  if (form !== "straight" && fol > 0) {
+    const r = Math.max(2, Math.round(sp * 2.5));
+    boxBlur(L, B, T, w, h, r); boxBlur(B, T, C, w, h, r); boxBlur(T, B, C, w, h, r);
+    bend = B;                                              // 0..1
+    if (form === "wrap") dep = engDepth3D(w, h, M);
+  }
+  const waveK = form === "wrap" ? fol * sp * 0.8 : fol * sp * 4;   // how far the lines move with the light
+  const tilt = fol * 1.1;                                           // slice tilt: how much depth bends the lines
   const G = guilOn ? engGuilloche(w, h, sp, $("engGuilCol").value) : null;
   // line sets: main angle, then crossing sets for the darker tones
   const a0 = +$("engAngle").value * Math.PI / 180;
@@ -984,7 +1061,6 @@ function engraveLayer() {
   const con = +$("engCon").value / 100, hatch = +$("engHatch").value / 100, dash = +$("engDash").value / 100;
   const h1 = 1 - hatch * 0.55, h2 = h1 + (1 - h1) * 0.5;    // darkness where set 2 and set 3 start
   const thin = 0.12 + dash * 0.5;                         // below this half-width (px) a line breaks into dashes
-  const maxHW = sp * 0.47;
   const hash = k => { const x = Math.sin(k * 127.1) * 43758.5453; return x - Math.floor(x); };
   // ink coverage C (0..1) for every pixel
   for (let y = 0; y < h; y++) {
@@ -992,10 +1068,12 @@ function engraveLayer() {
       const i = y * w + x;
       let t = 1 - L[i];                                   // darkness
       t = 0.5 + (t - 0.5) * con; t = t < 0 ? 0 : t > 1 ? 1 : t;
-      let off = 0;
+      let off = 0, ddx = 0, ddy = 0;
       if (bend) off += (bend[i] - 0.5) * waveK;
-      if (dep) { const gx = x / dep.q, gy = y / dep.q, ix = Math.min(dep.gw - 2, gx | 0), iy = Math.min(dep.gh - 2, gy | 0), fx = gx - ix, fy = gy - iy, D = dep.D, gi = iy * dep.gw + ix;
-        off += ((D[gi] * (1 - fx) + D[gi + 1] * fx) * (1 - fy) + (D[gi + dep.gw] * (1 - fx) + D[gi + dep.gw + 1] * fx) * fy) * wrapK; }
+      if (dep) {
+        off += dep[i] * tilt;
+        if (x > 0 && x < w - 1 && y > 0 && y < h - 1) { ddx = (dep[i + 1] - dep[i - 1]) * 0.5 * tilt; ddy = (dep[i + w] - dep[i - w]) * 0.5 * tilt; }
+      }
       let cov = 0;
       for (let s = 0; s < 3; s++) {
         let tt;
@@ -1003,9 +1081,12 @@ function engraveLayer() {
         else if (s === 1) { if (t <= h1 || hatch <= 0) break; tt = (t - h1) / (1 - h1); }
         else { if (t <= h2) break; tt = (t - h2) / (1 - h2); }
         const [cs, sn] = sets[s];
-        const v = -x * sn + y * cs + (s === 0 ? off : off * 0.6), u = x * cs + y * sn;
-        const f = v / sp, line = Math.round(f), dist = Math.abs(f - line) * sp;
-        let hw = Math.pow(tt, 0.8) * maxHW;               // line width (and so ink share) tracks the tone
+        const v = -x * sn + y * cs + off, u = x * cs + y * sn;
+        // where the surface turns away the slices crowd together: measure the
+        // local spacing so line widths (and the tone) stay right
+        const g = dep ? Math.max(0.35, Math.hypot(-sn + ddx, cs + ddy)) : 1, spL = Math.max(1.6, sp / g);
+        const f = v / sp, line = Math.round(f), dist = Math.abs(f - line) * spL;
+        let hw = Math.pow(tt, 0.8) * spL * 0.47;          // line width (and so ink share) tracks the tone
         if (hw < thin && dash > 0) {                       // highlights: short dashes instead of hairlines
           const keep = hw / thin, len = sp * (1.6 + hash(line * 7 + s) * 1.8);   // uneven lengths, no brick pattern
           const ph = (u / len + hash(line + s * 1000)) % 1;
