@@ -320,7 +320,7 @@ import { FaceLandmarker, ImageSegmenter, FilesetResolver } from
   "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
 
 const WASM = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm";
-const APP_VERSION = "2026-12-20a";   // bump on every release
+const APP_VERSION = "2026-12-20b";   // bump on every release
 
 // Version check: fetch the page fresh (skipping every cache) and compare.
 document.getElementById("verNow").textContent = APP_VERSION;
@@ -1920,7 +1920,7 @@ function hairLayer(now) {
   let mk = null;
   if (area === "hair") {
     if (!hairSeg) { if (!hairLoading) loadHair(); return; }
-    if (now - hairLast > 120) {          // hair moves slowly: ~8 updates a second is plenty
+    if (now - hairLast > 120 && !(hairMask && reuseMasks())) {   // hair moves slowly: ~8 updates a second is plenty
       hairLast = now;
       hairSeg.segmentForVideo(rawSrc, now, res => {
         const ms = res.confidenceMasks; if (!ms || !ms.length) return;
@@ -2042,10 +2042,46 @@ function washLayer() {
   ctx.restore();
 }
 
+// After each frame the browser gets a short breather before the next one, so
+// touches and slider moves are handled (and shown) straight away instead of
+// waiting behind the next heavy frame.
 function frame() {
   if (!running) return;
+  const t0 = performance.now();
   try { drawFrame(); } catch (e) { console.error(e); }   // never let one bad frame stop the art
-  requestAnimationFrame(frame);
+  const gap = Math.min(60, Math.max(4, (performance.now() - t0) * 0.3));
+  setTimeout(() => requestAnimationFrame(frame), gap);
+}
+// ---- Frozen pictures are drawn once -------------------------------------------
+// A frozen frame (auto-frame, still photo) is drawn until it has settled, then
+// left alone until a setting changes; meanwhile only the face watching runs.
+let stillRenders = 0, dirtyAt = 0;
+function markDirty() { stillRenders = 0; dirtyAt = performance.now(); }
+["input", "change"].forEach(t => document.addEventListener(t, markDirty, true));
+$("ui").addEventListener("click", markDirty, true);
+const adjustingNow = () => document.body.classList.contains("adjusting");
+// While a slider is dragged the cut-out and hair masks are reused (the picture
+// hasn't moved), except for the sliders that change the cut-out itself.
+const MASK_SLIDERS = new Set(["mOffX", "mOffY", "mDelay", "bgEdge"]);
+const reuseMasks = () => adjustingNow() && !MASK_SLIDERS.has(document.querySelector(".row.active input, .row.active select")?.id);
+function stillNeedsDraw(now) {
+  const need = 3 + (+$("mTrail").value > 0 ? 8 : 0);
+  const hairReady = !$("hrOn").checked || $("hrArea").value !== "hair" || (hairSeg && hairLast > dirtyAt);
+  return stillRenders < need || !hairReady || now - dirtyAt < +$("mDelay").value ||
+         (capOn() && now - capAt < 400) || !hold.hidden;
+}
+// Face watching only (auto-frame), about 15 times a second, while the frozen frame rests.
+function idleTrack() {
+  const now = performance.now();
+  if (!frOn() || now - lastTime < 66) return;
+  lastTime = now;
+  const live = (landmarker.detectForVideo(zoomCv, now).faceLandmarks) || [];
+  facesEl.textContent = "Faces: " + live.length;
+  frTrack(live, now);
+  if (!adjustingNow() && hold.hidden && now - frT0 >= +$("frShow").value * 1000 - holdLead) {
+    const pick = frPick(now);
+    if (pick) frSnap(pick, live, now);     // the screen holds a finished picture right now
+  }
 }
 // Colour adjust (HSV): applied to the camera picture first, so every layer
 // works from the adjusted colours. Face finding, the person cutout and the
@@ -2131,7 +2167,7 @@ function frSnap(pick, live, now) {
   stillCtx.drawImage(zoomCv, c.x * k, c.y * k, c.w * k, ch * k, 0, 0, W, H);
   frFaces = live.map(f => f.map(q => ({ x: (q.x * vw - c.x) / c.w, y: (q.y * vh - c.y) / ch, z: q.z * vw / c.w })));
   pick.shown = now; frState = "show"; frT0 = now;
-  holdScreen(now);
+  holdScreen(now); markDirty();
 }
 // Auto-frame builds each new frame out of sight: the picture on screen is
 // copied to a canvas laid over it, and stays until the new frame has been
@@ -2245,7 +2281,7 @@ function aimFrame() {
   if (prog >= 1) {                                      // take the still
     if (stillCv.width !== W || stillCv.height !== H) { stillCv.width = W; stillCv.height = H; }
     stillCtx.drawImage(rawSrc, 0, 0, W, H);
-    capState = "show"; capAt = now; capSince = 0;
+    capState = "show"; capAt = now; capSince = 0; markDirty();
   }
 }
 const srcCv = document.createElement("canvas"), srcCtx = srcCv.getContext("2d");
@@ -2287,6 +2323,8 @@ function drawFrame() {
     if (frOn() && frState === "show" && stillCv.width !== out.width) { frState = "watch"; frTracks = []; }   // camera size changed
     updateZoom();
     if (capOn() && capState !== "show") { aimFrame(); return; }
+    const frozen = rawSrc === stillCv;
+    if (frozen && !stillNeedsDraw(performance.now())) { idleTrack(); return; }
     updateSource();
     ctx.drawImage(camSrc, 0, 0, out.width, out.height);
     const now = performance.now();
@@ -2302,7 +2340,7 @@ function drawFrame() {
         // next frame when the time is up (or straight away while nothing is framed yet)
         // start building the next one early, by about as long as a build takes,
         // so it appears on time
-        if (hold.hidden && (frState !== "show" || now - frT0 >= +$("frShow").value * 1000 - holdLead)) {
+        if (hold.hidden && !adjustingNow() && (frState !== "show" || now - frT0 >= +$("frShow").value * 1000 - holdLead)) {
           const pick = frPick(now);
           // snap once this frame is fully drawn, so the cover shows a finished picture
           if (pick) frPending = [pick, live];
@@ -2323,7 +2361,7 @@ function drawFrame() {
                        (hr && $("hrArea").value !== "all") || (ol && $("olArea").value !== "all") ||
                        ($("effect").value === "pop" && $("inkFaceArea").value === "person") ||
                        (ln && $("lnSrc").value !== "edges");
-      if (needMask) updatePersonMask(now);
+      if (needMask && !(personMask && reuseMasks())) updatePersonMask(now);
       if ($("bgOn").checked) backgroundLayer(); else bandMap = null;
       const soft = +$("bgSoft").value > 0, softLines = $("bgSoftLn").value === "lines";
       if (soft && !softLines) blurBackground();
@@ -2339,6 +2377,7 @@ function drawFrame() {
       const fl = capOn() ? 1 - (now - capAt) / 300 : 0;   // quick flash when a still is taken
       if (fl > 0) { ctx.save(); ctx.globalAlpha = fl * 0.8; ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, out.width, out.height); ctx.restore(); }
       holdCheck(now);
+      if (frozen) stillRenders++;
       if (frPending) { const [pk, lv] = frPending; frPending = null; if (frOn()) frSnap(pk, lv, now); }
     }
   }
@@ -2576,6 +2615,7 @@ function applySettings(st) {
   document.querySelectorAll(".dotsOnly").forEach(el => el.hidden = $("effect").value === "pixel");
   syncOlBtn();
   syncBgMode(); syncLnMode(); syncCapMode(); syncEyCat();
+  if (typeof markDirty === "function") markDirty();
   refreshChips();
   applyFit();
 }
