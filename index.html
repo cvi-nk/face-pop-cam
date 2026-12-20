@@ -244,11 +244,15 @@
     <label class="row"><span class="lbl"><span>Line contrast</span><span class="val"></span></span><input id="engCon" type="range" min="40" max="250" value="110" data-fmt="pct1"></label>
     <label class="row"><span class="lbl"><span>Cross-hatching</span><span class="val"></span></span><input id="engHatch" type="range" min="0" max="100" value="50" data-fmt="pct1"></label>
     <label class="row"><span class="lbl"><span>Highlight dashes</span><span class="val"></span></span><input id="engDash" type="range" min="0" max="100" value="50" data-fmt="pct1"></label>
+    <label class="row"><span class="lbl"><span>Burin outlines</span><span class="val"></span></span><input id="engBurin" type="range" min="0" max="100" value="40" data-fmt="pct1"></label>
     <label class="row"><span class="lbl"><span>Raised ink</span><span class="val"></span></span><input id="engRaise" type="range" min="0" max="100" value="40" data-fmt="pct1"></label>
     <label class="row"><span class="lbl"><span>Opacity</span><span class="val"></span></span><input id="engOp" type="range" min="0" max="100" value="100" data-fmt="pct1"></label>
     <h3>Colours</h3>
+    <div class="row"><span class="lbl"><span>Inks</span></span><select id="engPreset" class="chips" aria-label="Inks"><option value="custom">Custom</option><option value="green">Banknote green</option><option value="sepia">Sepia copperplate</option><option value="charcoal">Classic charcoal</option><option value="prussian">Prussian blue</option></select></div>
     <div class="colours"><label>Ink<input id="engInk" type="color" value="#1f4e3d"></label><label class="engPaperC">Paper<input id="engPaper" type="color" value="#f2ecd8"></label><label class="engGuilC">Guilloché<input id="engGuilCol" type="color" value="#6f9c86"></label></div>
+    <label class="row engPaperC"><span class="lbl"><span>Paper grain</span><span class="val"></span></span><input id="engGrain" type="range" min="0" max="100" value="30" data-fmt="pct1"></label>
     <label class="check"><input id="engPaperOn" type="checkbox" class="sw" checked> <span>Print on paper (off: ink only, over the other layers)</span></label>
+    <label class="check"><input id="engGPU" type="checkbox" class="sw" checked> <span>Use the graphics chip (faster on most tablets; off: processor)</span></label>
     <label class="check engGuilRow"><input id="engGuil" type="checkbox" class="sw" checked> <span>Guilloché pattern in the background</span></label>
 </section>
 <section id="sOl" class="sheet" hidden>
@@ -340,7 +344,7 @@ import { FaceLandmarker, ImageSegmenter, FilesetResolver } from
   "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
 
 const WASM = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm";
-const APP_VERSION = "2026-12-20d";   // bump on every release
+const APP_VERSION = "2026-12-20e";   // bump on every release
 
 // Version check: fetch the page fresh (skipping every cache) and compare.
 document.getElementById("verNow").textContent = APP_VERSION;
@@ -1012,7 +1016,281 @@ function engGuilloche(w, h, sp, col) {
   guil = { key, a };
   return a;
 }
+// ---- Engrave on the graphics chip (WebGL2) -------------------------------------
+// The same engraving as below, worked out by the graphics chip: every pixel is
+// one small calculation, which is what it is made for. Passes: steadied
+// brightness -> two soft blurs (local contrast, waving) -> line coverage ->
+// finish (burin outlines, raised ink, paper and grain, guilloché, area).
+// If WebGL2 is missing or fails, the processor version below is used.
+const ENG_VS = `#version 300 es
+in vec2 p; void main() { gl_Position = vec4(p, 0.0, 1.0); }`;
+const ENG_FS = {
+  lum: `#version 300 es
+precision highp float;
+uniform sampler2D F, P; uniform vec2 size; uniform float k; out vec4 o;
+void main() {
+  vec2 uv = gl_FragCoord.xy / size, e = 1.0 / size;
+  float l = 0.0, w = 0.0;
+  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+    float ww = (i == 0 ? 2.0 : 1.0) * (j == 0 ? 2.0 : 1.0);
+    l += dot(texture(F, uv + vec2(i, j) * e).rgb, vec3(0.299, 0.587, 0.114)) * ww; w += ww;
+  }
+  l /= w;
+  float p = texture(P, uv).r;
+  float kk = abs(l - p) > 0.12 ? 1.0 : k;      // steady still areas, follow movement at once
+  o = vec4(mix(p, l, kk), 0.0, 0.0, 1.0);
+}`,
+  blur: `#version 300 es
+precision highp float;
+uniform sampler2D S; uniform vec2 outSize, dir; out vec4 o;
+void main() {
+  vec2 uv = gl_FragCoord.xy / outSize; float a = 0.0, w = 0.0;
+  for (int i = -7; i <= 7; i++) { float ww = exp(-float(i * i) / 12.5); a += texture(S, uv + dir * float(i)).r * ww; w += ww; }
+  o = vec4(a / w, 0.0, 0.0, 1.0);
+}`,
+  cover: `#version 300 es
+precision highp float;
+uniform sampler2D L, SB, SW, DT;
+uniform vec2 size; uniform float sp, con, hatch, dash, det, waveK, tilt, dScale;
+uniform int useDep, useBend; uniform vec2 set0, set1, set2; out vec4 o;
+float hsh(float k) { return fract(sin(k * 127.1) * 43758.5453); }
+void main() {
+  vec2 pix = gl_FragCoord.xy, uv = pix / size, e = 1.0 / size;
+  float l = texture(L, uv).r;
+  if (det > 0.0) l = clamp(l + (l - texture(SB, uv).r) * det * 1.6, 0.0, 1.0);
+  float t = clamp(0.5 + (0.5 - l) * con, 0.0, 1.0);
+  float off = 0.0, ddx = 0.0, ddy = 0.0;
+  if (useBend == 1) off += (texture(SW, uv).r - 0.5) * waveK;
+  if (useDep == 1) {
+    off += texture(DT, uv).r * dScale * tilt;
+    ddx = (texture(DT, uv + vec2(e.x, 0.0)).r - texture(DT, uv - vec2(e.x, 0.0)).r) * 0.5 * dScale * tilt;
+    ddy = (texture(DT, uv + vec2(0.0, e.y)).r - texture(DT, uv - vec2(0.0, e.y)).r) * 0.5 * dScale * tilt;
+  }
+  float h1 = 1.0 - hatch * 0.55, h2 = h1 + (1.0 - h1) * 0.5, thin = 0.12 + dash * 0.5, cov = 0.0;
+  for (int s = 0; s < 3; s++) {
+    float tt;
+    if (s == 0) tt = t;
+    else if (s == 1) { if (t <= h1 || hatch <= 0.0) break; tt = (t - h1) / (1.0 - h1); }
+    else { if (t <= h2) break; tt = (t - h2) / (1.0 - h2); }
+    vec2 cs = s == 0 ? set0 : (s == 1 ? set1 : set2);
+    float v = -pix.x * cs.y + pix.y * cs.x + off, u = pix.x * cs.x + pix.y * cs.y;
+    float g = useDep == 1 ? max(0.35, length(vec2(-cs.y + ddx, cs.x + ddy))) : 1.0;
+    float spL = max(1.6, sp / g);
+    float f = v / sp, line = floor(f + 0.5), dist = abs(f - line) * spL;
+    float hw = pow(tt, 0.8) * spL * 0.47;
+    if (hw < thin && dash > 0.0) {
+      float keep = hw / thin, len = sp * (1.6 + hsh(line * 7.0 + float(s)) * 1.8);
+      if (fract(u / len + hsh(line + float(s) * 1000.0)) > keep) continue;
+      hw = thin * 0.8;
+    }
+    cov = max(cov, clamp(hw - dist + 0.5, 0.0, 1.0));
+  }
+  o = vec4(cov, 0.0, 0.0, 1.0);
+}`,
+  comp: `#version 300 es
+precision highp float;
+uniform sampler2D C, L, M, G;
+uniform vec2 size; uniform vec3 ink, pap, gcol;
+uniform float paperOn, op, raise, flip, burin, grain, useM, useG, sd; uniform int area; out vec4 o;
+float h2(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+float vn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(h2(i), h2(i + vec2(1, 0)), f.x), mix(h2(i + vec2(0, 1)), h2(i + vec2(1, 1)), f.x), f.y); }
+void main() {
+  vec2 pix = vec2(gl_FragCoord.x, size.y - gl_FragCoord.y), uv = pix / size, e = 1.0 / size;
+  float m = useM > 0.5 ? texture(M, uv).a : 1.0;
+  float wgt = area == 1 ? m : (area == 2 ? 1.0 - m : 1.0);
+  if (wgt <= 0.01) { o = vec4(0.0); return; }
+  float c = texture(C, uv).r;
+  if (burin > 0.0) {                   // burin outlines: soft difference of blurs (XDoG)
+    float g1 = 0.0, g2 = 0.0, w1 = 0.0, w2 = 0.0;
+    for (int j = -3; j <= 3; j++) for (int i = -3; i <= 3; i++) {
+      float r2 = float(i * i + j * j), l = texture(L, uv + vec2(i, j) * e).r;
+      float a = exp(-r2 / 1.28), b = exp(-r2 / 5.12);
+      g1 += l * a; w1 += a; g2 += l * b; w2 += b;
+    }
+    float D = g1 / w1 - 0.985 * g2 / w2;
+    float ed = D >= -0.004 ? 0.0 : clamp(-tanh(120.0 * (D + 0.004)), 0.0, 1.0);
+    c = max(c, ed * burin);
+  }
+  float gr = (h2(pix) - 0.5) * 0.55 + (vn(pix * vec2(0.09, 0.45)) - 0.5) * 0.45;   // grain, with long fibres
+  c *= 1.0 - grain * 0.18 * h2(pix + 7.3);        // ink breaks up a little on the paper
+  vec3 col = paperOn > 0.5 ? pap * (1.0 + gr * grain * 0.35) : vec3(0.0);
+  float a = paperOn;
+  if (useG > 0.5) {
+    float ga = texture(G, uv).r * (useM > 0.5 ? 1.0 - m : 1.0) * 0.9;
+    if (ga > 0.0) { col = paperOn > 0.5 ? mix(col, gcol, ga) : gcol; a = a + (1.0 - a) * ga; }
+  }
+  vec3 ik = ink;
+  if (raise > 0.0) {
+    float cs = texture(C, uv - vec2(sd * flip, sd) * e).r, sh = cs * (1.0 - c) * raise * 0.45;
+    col *= 1.0 - sh; a = a + (1.0 - a) * sh;
+    float gx = (texture(C, uv + vec2(e.x, 0.0)).r - texture(C, uv - vec2(e.x, 0.0)).r) * flip;
+    float gy = texture(C, uv + vec2(0.0, e.y)).r - texture(C, uv - vec2(0.0, e.y)).r;
+    float lit = (gx + gy) * 0.5 * raise;
+    ik = lit > 0.0 ? ik + (1.0 - ik) * lit * 0.6 : ik * (1.0 + lit * 0.5);
+  }
+  col = mix(col, ik, c); a = a + (1.0 - a) * c;
+  float A = a * wgt * op;
+  o = vec4(col * A, A);
+}`,
+};
+const engGlCv = document.createElement("canvas");
+let egl = null;          // null: not tried yet, false: unavailable
+function engGLInit() {
+  if (egl !== null) return egl;
+  try {
+    const gl = engGlCv.getContext("webgl2", { premultipliedAlpha: true, alpha: true, antialias: false, depth: false, stencil: false });
+    if (!gl) throw new Error("no WebGL2");
+    const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
+    const vs = sh(gl.VERTEX_SHADER, ENG_VS), progs = {};
+    for (const k in ENG_FS) {
+      const pr = gl.createProgram(); gl.attachShader(pr, vs); gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, ENG_FS[k]));
+      gl.bindAttribLocation(pr, 0, "p"); gl.linkProgram(pr);
+      if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(pr));
+      const un = {}, nu = gl.getProgramParameter(pr, gl.ACTIVE_UNIFORMS);
+      for (let i = 0; i < nu; i++) { const inf = gl.getActiveUniform(pr, i); un[inf.name] = gl.getUniformLocation(pr, inf.name); }
+      progs[k] = { pr, un };
+    }
+    const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    engGlCv.addEventListener("webglcontextlost", e => { e.preventDefault(); egl = false; });
+    egl = { gl, progs, tex: {}, fb: {}, size: "" };
+  } catch (e) { console.warn("Engrave: graphics chip not available, using the processor", e); egl = false; }
+  return egl;
+}
+function engTex(name, w, h, internal = "RGBA8", format = "RGBA", type = "UNSIGNED_BYTE") {
+  const { gl, tex } = egl;
+  let t = tex[name];
+  if (t && t.w === w && t.h === h) return t;
+  if (t) gl.deleteTexture(t.t);
+  const tt = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tt);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl[internal], w, h, 0, gl[format], gl[type], null);
+  return (tex[name] = { t: tt, w, h, fresh: true });
+}
+function engFb(name, w, h) {
+  const { gl, fb } = egl, t = engTex(name, w, h);
+  if (fb[name] && fb[name].t === t.t) return fb[name];
+  const f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t.t, 0);
+  return (fb[name] = { f, t: t.t, w, h });
+}
+function engPass(prog, target, texs, set) {
+  const { gl, progs } = egl, P = progs[prog];
+  gl.useProgram(P.pr);
+  if (target) { gl.bindFramebuffer(gl.FRAMEBUFFER, target.f); gl.viewport(0, 0, target.w, target.h); }
+  else { gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, engGlCv.width, engGlCv.height); }
+  let unit = 0;
+  for (const [nm, t] of Object.entries(texs)) {
+    if (!(nm in P.un)) continue;
+    gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t); gl.uniform1i(P.un[nm], unit++);
+  }
+  set(P.un, gl);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+let engGuilTex = { key: "" };
+function engraveGL() {
+  if (!engGLInit()) return false;
+  const { gl } = egl;
+  const W = out.width, H = out.height, sc = Math.min(1, 1280 / Math.max(W, H));
+  const w = Math.round(W * sc), h = Math.round(H * sc);
+  if (engGlCv.width !== w || engGlCv.height !== h) { engGlCv.width = w; engGlCv.height = h; }
+  const sp = Math.max(2, +$("engSpace").value * w / 1280);
+  const form = $("engForm").value, fol = +$("engWave").value / 100;
+  const area = $("engArea").value, guilOn = $("engGuil").checked && area !== "person";
+  const frozen = rawSrc === stillCv;
+  // frame in
+  const F = engTex("frame", camSrc.videoWidth || camSrc.width, camSrc.videoHeight || camSrc.height);
+  gl.bindTexture(gl.TEXTURE_2D, F.t); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, camSrc);
+  // 1. steadied brightness (ping-pong with last frame's)
+  const a = egl.flip ? "lumA" : "lumB", b = egl.flip ? "lumB" : "lumA"; egl.flip = !egl.flip;
+  const fresh = !egl.tex[b] || egl.tex[b].w !== w || egl.tex[b].h !== h;
+  const LA = engFb(a, w, h), LB = engFb(b, w, h);
+  engPass("lum", LA, { F: F.t, P: LB.t }, (u, g) => { g.uniform2f(u.size, w, h); g.uniform1f(u.k, frozen || fresh ? 1 : 0.5); });
+  // 2. soft blurs at quarter size: local contrast, then waving
+  const sw = Math.max(1, Math.round(w / 4)), shh = Math.max(1, Math.round(h / 4));
+  const T1 = engFb("t1", sw, shh), SB = engFb("sb", sw, shh), SW = engFb("sw", sw, shh);
+  const sL = Math.max(3, sp * 3) * 0.6, sWv = sp * 2.5;
+  const blur = (src, srcW, srcH, dst, sigPx, dx, dy) => engPass("blur", dst, { S: src }, (u, g) => {
+    g.uniform2f(u.outSize, dst.w, dst.h); const st = sigPx / 2.5; g.uniform2f(u.dir, dx * st / srcW, dy * st / srcH); });
+  blur(LA.t, w, h, T1, sL, 1, 0); blur(T1.t, w, h, SB, sL, 0, 1);
+  const bendOn = form !== "straight" && fol > 0;
+  if (bendOn) { blur(SB.t, w, h, T1, sWv, 1, 0); blur(T1.t, w, h, SW, sWv, 0, 1); }
+  // person mask (processor copy at half size for the 3D shape; texture for the area)
+  let Mh = null, maskT = null;
+  const needM = (area !== "all" || guilOn || form === "wrap") && personMask;
+  if (needM) {
+    const mc = maskCanvas(personMask), MT = engTex("mask", mc.width, mc.height);
+    gl.bindTexture(gl.TEXTURE_2D, MT.t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, mc); maskT = MT.t;
+  }
+  // 3D shape (processor, half size)
+  let depT = null; const dw = Math.round(w / 2), dh = Math.round(h / 2);
+  if (form === "wrap" && fol > 0) {
+    if (needM) {
+      engMk.width = dw; engMk.height = dh; engMkCtx.imageSmoothingEnabled = true;
+      engMkCtx.drawImage(maskCanvas(personMask), 0, 0, dw, dh);
+      const md = engMkCtx.getImageData(0, 0, dw, dh).data;
+      Mh = eb.Mh && eb.Mh.length === dw * dh ? eb.Mh : (eb.Mh = new Float32Array(dw * dh));
+      for (let i = 0; i < Mh.length; i++) Mh[i] = md[i * 4 + 3] / 255;
+    }
+    const D = engDepth3D(dw, dh, Mh);
+    if (D) {
+      const DT = engTex("depth", dw, dh, "R16F", "RED", "FLOAT");
+      gl.bindTexture(gl.TEXTURE_2D, DT.t); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R16F, dw, dh, 0, gl.RED, gl.FLOAT, D); depT = DT.t;
+    }
+  }
+  // 3. line coverage
+  const CV = engFb("cov", w, h);
+  const a0 = +$("engAngle").value * Math.PI / 180, sets = [a0, a0 + Math.PI / 3, a0 - Math.PI / 3];
+  engPass("cover", CV, { L: LA.t, SB: SB.t, SW: SW.t, DT: depT || SB.t }, (u, g) => {
+    g.uniform2f(u.size, w, h); g.uniform1f(u.sp, sp);
+    g.uniform1f(u.con, +$("engCon").value / 100); g.uniform1f(u.hatch, +$("engHatch").value / 100);
+    g.uniform1f(u.dash, +$("engDash").value / 100); g.uniform1f(u.det, +$("engDetail").value / 100);
+    g.uniform1f(u.waveK, bendOn ? (form === "wrap" ? fol * sp * 0.8 : fol * sp * 4) : 0);
+    g.uniform1f(u.tilt, fol * 1.1); g.uniform1f(u.dScale, w / dw);
+    g.uniform1i(u.useDep, depT ? 1 : 0); g.uniform1i(u.useBend, bendOn ? 1 : 0);
+    [u.set0, u.set1, u.set2].forEach((loc, k) => g.uniform2f(loc, Math.cos(sets[k]), Math.sin(sets[k])));
+  });
+  // guilloché texture (made by the processor once, kept until settings change)
+  let gT = null;
+  if (guilOn) {
+    const gk = [w, h, sp.toFixed(2)].join();
+    if (engGuilTex.key !== gk || !egl.tex.guil) {
+      const A = engGuilloche(w, h, sp, "x");
+      const GT = engTex("guil", w, h, "R8", "RED", "UNSIGNED_BYTE");
+      gl.bindTexture(gl.TEXTURE_2D, GT.t); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, w, h, 0, gl.RED, gl.UNSIGNED_BYTE, A);
+      engGuilTex.key = gk;
+    }
+    gT = egl.tex.guil.t;
+  }
+  // 4. finish, straight onto the layer canvas
+  const col = id => hexRGB($(id).value).map(v => v / 255);
+  const raise = +$("engRaise").value / 100;
+  gl.clearColor(0, 0, 0, 0); gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.clear(gl.COLOR_BUFFER_BIT);
+  engPass("comp", null, { C: CV.t, L: LA.t, M: maskT || CV.t, G: gT || CV.t }, (u, g) => {
+    g.uniform2f(u.size, w, h);
+    g.uniform3f(u.ink, ...col("engInk")); g.uniform3f(u.pap, ...col("engPaper")); g.uniform3f(u.gcol, ...col("engGuilCol"));
+    g.uniform1f(u.paperOn, $("engPaperOn").checked ? 1 : 0); g.uniform1f(u.op, +$("engOp").value / 100);
+    g.uniform1f(u.raise, raise); g.uniform1f(u.flip, out.classList.contains("mirror") ? -1 : 1);
+    g.uniform1f(u.burin, +$("engBurin").value / 100); g.uniform1f(u.grain, +$("engGrain").value / 100);
+    g.uniform1f(u.useM, maskT ? 1 : 0); g.uniform1f(u.useG, gT ? 1 : 0);
+    g.uniform1f(u.sd, Math.max(1, Math.round(raise * sp * 0.18)));
+    g.uniform1i(u.area, area === "person" ? 1 : area === "bg" ? 2 : 0);
+  });
+  ctx.save(); ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(engGlCv, 0, 0, W, H);
+  ctx.restore();
+  return true;
+}
+
 function engraveLayer() {
+  try { if ($("engGPU").checked && engraveGL()) return; } catch (e) { console.warn("Engrave: graphics chip failed, using the processor", e); egl = false; }
   // full camera size (up to 1280 px) so fine lines stay crisp
   const W = out.width, H = out.height, sc = Math.min(1, 1280 / Math.max(W, H));
   const w = Math.round(W * sc), h = Math.round(H * sc), n = w * h;
@@ -1102,6 +1380,7 @@ function engraveLayer() {
   // colours and raised ink
   const ink = hexRGB($("engInk").value), pap = hexRGB($("engPaper").value), gc = hexRGB($("engGuilCol").value);
   const paperOn = $("engPaperOn").checked, op = +$("engOp").value / 100, raise = +$("engRaise").value / 100;
+  const grainA = +$("engGrain").value / 100;
   const flip = out.classList.contains("mirror") ? -1 : 1;
   const sd = Math.max(1, Math.round(raise * sp * 0.18)), so = sd * w + sd * flip;   // shadow offset (down-right on screen)
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
@@ -1110,6 +1389,7 @@ function engraveLayer() {
     if (wgt <= 0.01) { o[j + 3] = 0; continue; }
     // base: paper, with the guilloché printed in the background
     let r = paperOn ? pap[0] : 0, g = paperOn ? pap[1] : 0, b = paperOn ? pap[2] : 0, a = paperOn ? 1 : 0;   // no paper: shadows are black
+    if (grainA > 0 && paperOn) { const q = 1 + (hash(i * 0.618 + 0.5) - 0.5) * grainA * 0.35; r *= q; g *= q; b *= q; }
     if (G) {
       const ga = G[i] / 255 * (M ? 1 - m : 1) * 0.9;
       if (ga > 0) { r += (gc[0] - r) * ga; g += (gc[1] - g) * ga; b += (gc[2] - b) * ga; a = a + (1 - a) * ga; if (!paperOn) { r = gc[0]; g = gc[1]; b = gc[2]; } }
@@ -2810,6 +3090,14 @@ function syncEng() {
   document.querySelectorAll(".engPaperC").forEach(el => el.hidden = !$("engPaperOn").checked);
 }
 ["engForm", "engArea", "engGuil", "engPaperOn"].forEach(id => $(id).addEventListener("change", syncEng)); syncEng();
+const ENG_PRESETS = {
+  green:    { engInk: "#1f4e3d", engPaper: "#f2ecd8", engGuilCol: "#6f9c86" },
+  sepia:    { engInk: "#4a2c17", engPaper: "#f1e3c6", engGuilCol: "#a07a55" },
+  charcoal: { engInk: "#26211e", engPaper: "#efeae0", engGuilCol: "#8c8782" },
+  prussian: { engInk: "#0f2a4a", engPaper: "#eef0ea", engGuilCol: "#5e7fa3" },
+};
+$("engPreset").addEventListener("change", () => { const pr = ENG_PRESETS[$("engPreset").value]; if (pr) for (const id in pr) $(id).value = pr[id]; });
+["engInk", "engPaper", "engGuilCol"].forEach(id => $(id).addEventListener("input", () => { $("engPreset").value = "custom"; refreshChips(); }));
 
 // ---- Floating controls -------------------------------------------------------
 // Each <select class="chips"> is shown as a row of tap-able chips.
