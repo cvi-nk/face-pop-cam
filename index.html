@@ -252,7 +252,6 @@
     <div class="colours"><label>Ink<input id="engInk" type="color" value="#1f4e3d"></label><label class="engPaperC">Paper<input id="engPaper" type="color" value="#f2ecd8"></label><label class="engGuilC">Guilloché<input id="engGuilCol" type="color" value="#6f9c86"></label></div>
     <label class="row engPaperC"><span class="lbl"><span>Paper grain</span><span class="val"></span></span><input id="engGrain" type="range" min="0" max="100" value="30" data-fmt="pct1"></label>
     <label class="check"><input id="engPaperOn" type="checkbox" class="sw" checked> <span>Print on paper (off: ink only, over the other layers)</span></label>
-    <label class="check"><input id="engGPU" type="checkbox" class="sw" checked> <span>Use the graphics chip (faster on most tablets; off: processor)</span></label>
     <label class="check engGuilRow"><input id="engGuil" type="checkbox" class="sw" checked> <span>Guilloché pattern in the background</span></label>
 </section>
 <section id="sOl" class="sheet" hidden>
@@ -322,6 +321,11 @@
     <label class="row capFrame"><span class="lbl"><span>Show each frame for</span><span class="val"></span></span><input id="frShow" type="range" min="1" max="60" value="10" data-fmt="sec"></label>
     <p class="capFrame" style="font-size:13px;opacity:.75;line-height:1.4;margin:0">Auto-frame shows the full camera view with your effects. The first person to hold still is zoomed in on, with their eyes on the golden ratio (right of centre on a landscape screen, above centre on a portrait one). The picture then freezes for the set time and zooms back out, ready for the next person who holds still. If several hold still at the same moment, the closest one wins. The Zoom sliders above don't apply in this mode. Zooming in far makes the picture softer.</p>
     <p class="capStill" style="font-size:13px;opacity:.75;line-height:1.4;margin:0">In still mode the screen shows the plain camera with two yellow stars. When someone holds their eyes on the stars, the app takes a still (kept in memory only, never saved) and shows it with all the effects, then goes back to the camera. The stars sit on the golden ratio: right of centre on a landscape screen, above centre on a portrait one.</p>
+    <h3>Steadiness &amp; speed</h3>
+    <label class="row"><span class="lbl"><span>Steadiness</span><span class="val"></span></span><input id="steady" type="range" min="0" max="100" value="50" data-fmt="pct1"></label>
+    <label class="row"><span class="lbl"><span>Line steadiness</span><span class="val"></span></span><input id="lnSteady" type="range" min="0" max="100" value="50" data-fmt="pct1"></label>
+    <label class="check"><input id="gpuOn" type="checkbox" class="sw" checked> <span>Use the graphics chip (faster on most tablets; off: processor)</span></label>
+    <p style="font-size:13px;opacity:.75;line-height:1.4;margin:0">Steadiness calms the flicker from camera grain when nothing moves: the picture, the cut-out and hair outlines, the face points, the black ink and the posterize colours. Anything that moves is followed straight away. Line steadiness keeps outlines and raised lines from blinking in and out. Frozen frames (auto-frame, still photo) are always drawn exactly. The graphics chip does the picture steadying, the dots and pop art, the background softening, the hair relief and the engraving; with it off, the processor does them (slower, and without picture steadying).</p>
     <h3>Cut-out shadow &amp; echo</h3>
     <div class="row"><span class="lbl"><span>Shift applies to</span></span><select id="mTarget" class="chips" aria-label="Shift applies to"><option value="paper">Paper colours</option><option value="backdrop">Posterize</option><option value="both">Paper + posterize</option><option value="all">Everything</option></select></div>
     <label class="row"><span class="lbl"><span>Cut-out offset left / right</span><span class="val"></span></span><input id="mOffX" type="range" min="-25" max="25" value="0"></label>
@@ -344,7 +348,7 @@ import { FaceLandmarker, ImageSegmenter, FilesetResolver } from
   "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
 
 const WASM = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm";
-const APP_VERSION = "2026-12-20e";   // bump on every release
+const APP_VERSION = "2026-12-20f";   // bump on every release
 
 // Version check: fetch the page fresh (skipping every cache) and compare.
 document.getElementById("verNow").textContent = APP_VERSION;
@@ -849,8 +853,11 @@ function inkLayer(x, y, w, h) {
 function applyEffect(x, y, w, h, size) {
   const e = $("effect").value;
   if (e === "pixel") pixelate(x, y, w, h, size);
-  else if (e === "pop") { halftone(x, y, w, h, size, true, true); if ($("popShadow").value !== "dots") inkLayer(x, y, w, h); }
-  else halftone(x, y, w, h, size, e === "cmyk");
+  else if (e === "pop") {
+    const ink = $("popShadow").value !== "dots";
+    if (!halftoneGL(x, y, w, h, size, true, true, ink)) { halftone(x, y, w, h, size, true, true); if (ink) inkLayer(x, y, w, h); }
+  }
+  else if (!halftoneGL(x, y, w, h, size, e === "cmyk", false, false)) halftone(x, y, w, h, size, e === "cmyk");
 }
 
 function maskFace(points, groups, block, padX, padY) {
@@ -1022,9 +1029,9 @@ function engGuilloche(w, h, sp, col) {
 // brightness -> two soft blurs (local contrast, waving) -> line coverage ->
 // finish (burin outlines, raised ink, paper and grain, guilloché, area).
 // If WebGL2 is missing or fails, the processor version below is used.
-const ENG_VS = `#version 300 es
+const GPU_VS = `#version 300 es
 in vec2 p; void main() { gl_Position = vec4(p, 0.0, 1.0); }`;
-const ENG_FS = {
+const GPU_FS = {
   lum: `#version 300 es
 precision highp float;
 uniform sampler2D F, P; uniform vec2 size; uniform float k; out vec4 o;
@@ -1134,18 +1141,203 @@ void main() {
   o = vec4(col * A, A);
 }`,
 };
-const engGlCv = document.createElement("canvas");
+// ---- Shared graphics-chip work ------------------------------------------------
+// One graphics-chip workspace for every layer that runs there: the steadied
+// camera picture (made once a frame, used by all layers), the dots and pop
+// art with their black ink, the background softening, the hair relief and
+// the engraving. Textures keep row 0 at the top of the picture; passes that
+// draw onto the screen canvas flip it.
+Object.assign(GPU_FS, {
+  copy: `#version 300 es
+precision highp float;
+uniform sampler2D S; uniform vec2 size; out vec4 o;
+void main() { vec2 uv = gl_FragCoord.xy / size; uv.y = 1.0 - uv.y; o = texture(S, uv); }`,
+  // Picture steadying: still areas are blended with the last frames (camera
+  // grain cancels out); where the picture changes, the new frame is used at once.
+  steady: `#version 300 es
+precision highp float;
+uniform sampler2D F, P; uniform vec2 size; uniform float k; out vec4 o;
+const vec3 LW = vec3(0.299, 0.587, 0.114);
+void main() {
+  vec2 uv = gl_FragCoord.xy / size, e = 2.0 / size;
+  vec3 c = texture(F, uv).rgb, p = texture(P, uv).rgb;
+  float d = 0.0;
+  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) { vec2 q = uv + vec2(i, j) * e; d += dot(texture(F, q).rgb - texture(P, q).rgb, LW); }
+  d = abs(d) / 9.0;                                   // grain averages out, movement doesn't
+  float m = max(smoothstep(0.02, 0.07, d), smoothstep(0.12, 0.3, length(c - p)));
+  o = vec4(mix(p, c, mix(k, 1.0, m)), 1.0);
+}`,
+  down: `#version 300 es
+precision highp float;
+uniform sampler2D S; uniform vec2 outSize, step; out vec4 o;
+void main() { vec2 uv = gl_FragCoord.xy / outSize; vec4 a = vec4(0.0);
+  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) a += texture(S, uv + vec2(i, j) * step);
+  o = a / 9.0; }`,
+  blur4: `#version 300 es
+precision highp float;
+uniform sampler2D S; uniform vec2 outSize, dir; out vec4 o;
+void main() {
+  vec2 uv = gl_FragCoord.xy / outSize; vec4 a = vec4(0.0); float w = 0.0;
+  for (int i = -7; i <= 7; i++) { float ww = exp(-float(i * i) / 12.5); a += texture(S, uv + dir * float(i)) * ww; w += ww; }
+  o = a / w;
+}`,
+  // Black ink: on below the cut-off. "Sticky": near the cut-off a pixel keeps
+  // last frame's state, so it doesn't flip on and off.
+  ink: `#version 300 es
+precision highp float;
+uniform sampler2D S, P, A; uniform vec2 size; uniform float thrF, thrB, hb, useA, useP; out vec4 o;
+void main() {
+  vec2 uv = gl_FragCoord.xy / size, e = 1.0 / size; float l = 0.0, w = 0.0;
+  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+    float ww = (i == 0 ? 2.0 : 1.0) * (j == 0 ? 2.0 : 1.0);
+    l += dot(texture(S, uv + vec2(i, j) * e).rgb, vec3(0.299, 0.587, 0.114)) * ww; w += ww;
+  }
+  l = l / w * 255.0;
+  float thr = useA > 0.5 ? (texture(A, uv).a >= 0.5 ? thrF : thrB) : thrF;
+  float on = l < thr ? 1.0 : 0.0;
+  if (useP > 0.5 && abs(l - thr) < hb) on = texture(P, uv).r > 0.5 ? 1.0 : 0.0;
+  if (thr < 0.0) on = 0.0;
+  o = vec4(on, 0.0, 0.0, 1.0);
+}`,
+  // Printed halftone: each ink is a rotated screen of round dots sized by the
+  // ink it needs; floating shadow, domed dots, paper colours and black ink.
+  half: `#version 300 es
+precision highp float;
+uniform sampler2D S, PM, KI;
+uniform vec2 size, cen;
+uniform float dotS, maxR, sat, con, dark, colour, kStart, popDots, dH, sa, sdist, sblur, fx, useP, useK;
+uniform int nch; uniform ivec4 chs;
+uniform vec3 ic0, ic1, ic2, ic3, papF, papB, kInk; uniform vec2 an0, an1, an2, an3, kE; out vec4 o;
+const vec3 LW = vec3(0.299, 0.587, 0.114);
+vec3 filt(vec3 c) {
+  float s = sat;
+  vec3 r = clamp(vec3(
+    dot(c, vec3(0.213 + 0.787 * s, 0.715 - 0.715 * s, 0.072 - 0.072 * s)),
+    dot(c, vec3(0.213 - 0.213 * s, 0.715 + 0.285 * s, 0.072 - 0.072 * s)),
+    dot(c, vec3(0.213 - 0.213 * s, 0.715 - 0.715 * s, 0.072 + 0.928 * s))), 0.0, 1.0);
+  return clamp((r - 0.5) * con + 0.5, 0.0, 1.0);
+}
+float amt(vec2 q, int ch) {
+  vec3 c = filt(texture(S, q / size).rgb);
+  float a;
+  if (dark > 0.5) {
+    if (colour < 0.5) a = dot(c, LW);
+    else { float wt = min(c.r, min(c.g, c.b)); a = ch == 3 ? wt : (ch == 0 ? c.r : ch == 1 ? c.g : c.b) - wt; }
+  } else {
+    if (colour < 0.5) a = 1.0 - dot(c, LW);
+    else {
+      float k = 1.0 - max(c.r, max(c.g, c.b));
+      if (ch == 3) a = k;
+      else if (k >= 1.0) a = 0.0;
+      else a = (1.0 - (ch == 0 ? c.r : ch == 1 ? c.g : c.b) - k) / (1.0 - k);
+    }
+  }
+  if (ch == 3 && popDots > 0.5) a = kStart >= 1.0 ? 0.0 : clamp((a - kStart) / (1.0 - kStart) * 1.4, 0.0, 1.0);
+  return a;
+}
+float screenCov(vec2 p, vec2 cs, int ch, float soft, out vec2 rel, out float rad) {
+  vec2 r0 = p - cen, uv = vec2(r0.x * cs.x + r0.y * cs.y, -r0.x * cs.y + r0.y * cs.x);
+  vec2 base = floor(uv / dotS + 0.5);
+  float best = 0.0; vec2 br = vec2(0.0); rad = 0.0;
+  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+    vec2 cc = (base + vec2(i, j)) * dotS;
+    float a = amt(cen + cc.x * cs + cc.y * vec2(-cs.y, cs.x), ch);
+    if (a < 0.03) continue;
+    float r = maxR * sqrt(a), cv = clamp((r - length(uv - cc)) / soft + 0.5, 0.0, 1.0);
+    if (cv > best) { best = cv; br = uv - cc; rad = r; }
+  }
+  rel = br.x * cs + br.y * vec2(-cs.y, cs.x);
+  return best;
+}
+float ball(vec2 rel) {        // the dome's shading, light from the top-left
+  vec2 f = vec2(-0.36 * fx, -0.36), d = rel - f;
+  float a = dot(f, f) - 1.0, b = dot(d, f), c = dot(d, d);
+  float t = clamp((b + sqrt(max(0.0, b * b - a * c))) / -a, 0.0, 1.0);
+  return t < 0.22 ? mix(1.0, 0.784, t / 0.22) : t < 0.5 ? mix(0.784, 0.541, (t - 0.22) / 0.28)
+       : t < 0.85 ? mix(0.541, 0.439, (t - 0.5) / 0.35) : mix(0.439, 0.29, (t - 0.85) / 0.15);
+}
+float ovl(float b, float s) { return b <= 0.5 ? 2.0 * b * s : 1.0 - 2.0 * (1.0 - b) * (1.0 - s); }
+void main() {
+  vec2 p = vec2(gl_FragCoord.x, size.y - gl_FragCoord.y), uv = p / size;
+  vec3 col = useP > 0.5 ? mix(papB, papF, texture(PM, uv).a) : papF;
+  float ballA = 0.0, ballG = 0.5;
+  for (int q = 0; q < 4; q++) {
+    if (q >= nch) break;
+    int ch = chs[q];
+    vec2 cs = q == 0 ? an0 : q == 1 ? an1 : q == 2 ? an2 : an3;
+    vec3 ik = q == 0 ? ic0 : q == 1 ? ic1 : q == 2 ? ic2 : ic3;
+    vec2 rel; float rad;
+    if (sa > 0.0 && dark < 0.5) col *= 1.0 - sa * screenCov(p - vec2(sdist * fx, sdist), cs, ch, max(1.0, sblur), rel, rad);
+    float cv = screenCov(p, cs, ch, 1.0, rel, rad);
+    col = dark > 0.5 ? mix(col, 1.0 - (1.0 - col) * (1.0 - ik), cv) : mix(col, col * ik, cv);
+    if (cv > 0.0 && rad > 1.0) { ballA = cv; ballG = ball(rel / rad); }
+  }
+  if (dH > 0.0 && ballA > 0.0) col = mix(col, vec3(ovl(col.r, ballG), ovl(col.g, ballG), ovl(col.b, ballG)), dH * ballA);
+  if (useK > 0.5) col = mix(col, kInk, 0.25 * (texture(KI, uv + kE * vec2(-0.5, -0.5)).r + texture(KI, uv + kE * vec2(0.5, -0.5)).r
+                                              + texture(KI, uv + kE * vec2(-0.5, 0.5)).r + texture(KI, uv + kE * vec2(0.5, 0.5)).r));   // soft ink edge
+  o = vec4(col, 1.0);
+}`,
+  // Background softening: the blurred picture, kept off the person.
+  softc: `#version 300 es
+precision highp float;
+uniform sampler2D B, M; uniform vec2 size; out vec4 o;
+void main() {
+  vec2 uv = vec2(gl_FragCoord.x, size.y - gl_FragCoord.y) / size;
+  float A = 1.0 - texture(M, uv).a;
+  o = vec4(texture(B, uv).rgb * A, A);
+}`,
+  luma: `#version 300 es
+precision highp float;
+uniform sampler2D S; uniform vec2 size; out vec4 o;
+void main() { o = vec4(dot(texture(S, gl_FragCoord.xy / size).rgb, vec3(0.299, 0.587, 0.114)), 0.0, 0.0, 1.0); }`,
+  hmask: `#version 300 es
+precision highp float;
+uniform sampler2D M, P; uniform vec2 size; uniform float useP; out vec4 o;
+void main() { vec2 uv = gl_FragCoord.xy / size; float m = texture(M, uv).a; if (useP > 0.5) m *= texture(P, uv).a; o = vec4(m, 0.0, 0.0, 1.0); }`,
+  // Hair relief: the strand detail as a height map, lit from the top-left.
+  hair: `#version 300 es
+precision highp float;
+uniform sampler2D L, LB, A, R; uniform vec2 size;
+uniform float useA, useR, kH, rimK, dark, tint, op, shine, fx; uniform vec3 c1, c2, c3; out vec4 o;
+float hm(vec2 uv) {
+  float l = texture(L, uv).r, lb = texture(LB, uv).r, h = ((l - lb) * 2.2 + l * 0.35) * kH;
+  return useR > 0.5 ? h + texture(R, uv).r * rimK * kH : h;
+}
+void main() {
+  vec2 p = vec2(gl_FragCoord.x, size.y - gl_FragCoord.y), uv = p / size, e = 1.0 / size;
+  float a = 1.0;
+  if (useA > 0.5) { float t = clamp((texture(A, uv).r - 0.3) / 0.4, 0.0, 1.0); a = t * t * (3.0 - 2.0 * t); }
+  if (a < 0.02) { o = vec4(0.0); return; }
+  float h00 = hm(uv + vec2(-1.0, -1.0) * e), h10 = hm(uv + vec2(0.0, -1.0) * e), h20 = hm(uv + vec2(1.0, -1.0) * e);
+  float h01 = hm(uv + vec2(-1.0, 0.0) * e), h21 = hm(uv + vec2(1.0, 0.0) * e);
+  float h02 = hm(uv + vec2(-1.0, 1.0) * e), h12 = hm(uv + vec2(0.0, 1.0) * e), h22 = hm(uv + vec2(1.0, 1.0) * e);
+  float gx = (h20 + 2.0 * h21 + h22 - h00 - 2.0 * h01 - h02) * 0.25;
+  float gy = (h02 + 2.0 * h12 + h22 - h00 - 2.0 * h10 - h20) * 0.25;
+  float nl = inversesqrt(gx * gx + gy * gy + 1.0);
+  vec3 n = vec3(-gx * nl, -gy * nl, nl), Ld = vec3(-0.55 * fx, -0.55, 0.63), Hh = normalize(Ld + vec3(0.0, 0.0, 1.0));
+  float dif = max(0.0, dot(n, Ld)), sp = pow(max(0.0, dot(n, Hh)), 16.0);
+  float l = texture(L, uv).r, lb = texture(LB, uv).r;
+  float t = clamp(0.58 + (dif - 0.63) * 2.0 + (l - lb) * 1.2 + (l - 0.5) * 0.45, 0.0, 1.0);
+  vec3 col = t < 0.45 ? mix(c1, c2, t / 0.45) : mix(c2, c3, (t - 0.45) / 0.55);
+  vec3 g0 = mix(c1, c3, t); col = g0 + (col - g0) * tint;
+  float sh = 1.0 - smoothstep(dark - 0.08, dark + 0.08, l);
+  col += (c1 - col) * sh;
+  col += (1.0 - col) * min(1.0, sp * shine * 2.2 * (1.0 - sh));
+  float A2 = a * op; o = vec4(col * A2, A2);
+}`,
+});
+const gpuCv = document.createElement("canvas");
 let egl = null;          // null: not tried yet, false: unavailable
-function engGLInit() {
+function gpuInit() {
   if (egl !== null) return egl;
   try {
-    const gl = engGlCv.getContext("webgl2", { premultipliedAlpha: true, alpha: true, antialias: false, depth: false, stencil: false });
+    const gl = gpuCv.getContext("webgl2", { premultipliedAlpha: true, alpha: true, antialias: false, depth: false, stencil: false });
     if (!gl) throw new Error("no WebGL2");
     const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
       if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
-    const vs = sh(gl.VERTEX_SHADER, ENG_VS), progs = {};
-    for (const k in ENG_FS) {
-      const pr = gl.createProgram(); gl.attachShader(pr, vs); gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, ENG_FS[k]));
+    const vs = sh(gl.VERTEX_SHADER, GPU_VS), progs = {};
+    for (const k in GPU_FS) {
+      const pr = gl.createProgram(); gl.attachShader(pr, vs); gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, GPU_FS[k]));
       gl.bindAttribLocation(pr, 0, "p"); gl.linkProgram(pr);
       if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(pr));
       const un = {}, nu = gl.getProgramParameter(pr, gl.ACTIVE_UNIFORMS);
@@ -1155,12 +1347,12 @@ function engGLInit() {
     const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
     gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-    engGlCv.addEventListener("webglcontextlost", e => { e.preventDefault(); egl = false; });
+    gpuCv.addEventListener("webglcontextlost", e => { e.preventDefault(); egl = false; });
     egl = { gl, progs, tex: {}, fb: {}, size: "" };
   } catch (e) { console.warn("Engrave: graphics chip not available, using the processor", e); egl = false; }
   return egl;
 }
-function engTex(name, w, h, internal = "RGBA8", format = "RGBA", type = "UNSIGNED_BYTE") {
+function gpuTex(name, w, h, internal = "RGBA8", format = "RGBA", type = "UNSIGNED_BYTE") {
   const { gl, tex } = egl;
   let t = tex[name];
   if (t && t.w === w && t.h === h) return t;
@@ -1171,18 +1363,18 @@ function engTex(name, w, h, internal = "RGBA8", format = "RGBA", type = "UNSIGNE
   gl.texImage2D(gl.TEXTURE_2D, 0, gl[internal], w, h, 0, gl[format], gl[type], null);
   return (tex[name] = { t: tt, w, h, fresh: true });
 }
-function engFb(name, w, h) {
-  const { gl, fb } = egl, t = engTex(name, w, h);
+function gpuFb(name, w, h) {
+  const { gl, fb } = egl, t = gpuTex(name, w, h);
   if (fb[name] && fb[name].t === t.t) return fb[name];
   const f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f);
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t.t, 0);
   return (fb[name] = { f, t: t.t, w, h });
 }
-function engPass(prog, target, texs, set) {
+function gpuPass(prog, target, texs, set) {
   const { gl, progs } = egl, P = progs[prog];
   gl.useProgram(P.pr);
-  if (target) { gl.bindFramebuffer(gl.FRAMEBUFFER, target.f); gl.viewport(0, 0, target.w, target.h); }
-  else { gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, engGlCv.width, engGlCv.height); }
+  if (target && target.f) { gl.bindFramebuffer(gl.FRAMEBUFFER, target.f); gl.viewport(0, 0, target.w, target.h); }
+  else { gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, target ? target.w : gpuCv.width, target ? target.h : gpuCv.height); }
   let unit = 0;
   for (const [nm, t] of Object.entries(texs)) {
     if (!(nm in P.un)) continue;
@@ -1191,31 +1383,242 @@ function engPass(prog, target, texs, set) {
   set(P.un, gl);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 }
+// ---- Shared graphics-chip helpers -------------------------------------------
+let frameNo = 0;            // counts drawn frames (each upload happens once a frame)
+// Steadiness (0..1); frozen frames are always drawn exactly
+const steadyAmt = () => rawSrc === stillCv ? 0 : +$("steady").value / 100;
+const lineSteadyAmt = () => rawSrc === stillCv ? 0 : +$("lnSteady").value / 100;
+const gpuWanted = () => $("gpuOn").checked && !!gpuInit();
+// The screen canvas: passes draw into its lower-left w x h corner.
+function gpuScreen(w, h) {
+  const { gl } = egl, W = Math.max(w, out.width), H = Math.max(h, out.height);
+  if (gpuCv.width !== W || gpuCv.height !== H) { gpuCv.width = W; gpuCv.height = H; }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, W, H);
+  gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+  egl.screenKey = "";
+  return { w, h };
+}
+// draw part (sx, sy, sw, sh in picture pixels) of what is on the screen canvas
+function gpuShow(c2, S, sx, sy, sw, sh, dx, dy, dw, dh) {
+  c2.drawImage(gpuCv, sx, gpuCv.height - S.h + sy, sw, sh, dx, dy, dw, dh);
+}
+function gpuUpload(name, src, w, h) {
+  const { gl } = egl, T = gpuTex(name, w, h);
+  gl.bindTexture(gl.TEXTURE_2D, T.t); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, src);
+  return T.t;
+}
+const gpuCol = id => hexRGB($(id).value).map(v => v / 255);
+const gpuFail = (what, e) => { console.warn(what + ": graphics chip failed, using the processor", e); egl = false; };
+
+// Steadied camera picture: made once a frame on the graphics chip, copied to
+// stCv for the layers worked out by the processor, and kept as a texture for
+// the ones on the graphics chip.
+const stCv = document.createElement("canvas"), stCtx = stCv.getContext("2d");
+let stTexNow = null, steadySrc = null;
+function steadySource() {
+  stTexNow = null;
+  const s = steadyAmt();
+  if (!s || !gpuWanted()) { if (egl) egl.stFresh = true; return rawSrc; }
+  try {
+    const W = out.width, H = out.height, F = gpuUpload("raw", rawSrc, W, H);
+    const a = egl.stFlip ? "stA" : "stB", b = egl.stFlip ? "stB" : "stA"; egl.stFlip = !egl.stFlip;
+    const fresh = egl.stFresh || !egl.tex[b] || egl.tex[b].w !== W || egl.tex[b].h !== H;
+    const A = gpuFb(a, W, H), B = gpuFb(b, W, H);
+    gpuPass("steady", A, { F, P: B.t }, (u, g) => { g.uniform2f(u.size, W, H); g.uniform1f(u.k, fresh ? 1 : 1 - 0.8 * s); });
+    egl.stFresh = false;
+    const S = gpuScreen(W, H);
+    gpuPass("copy", S, { S: A.t }, (u, g) => g.uniform2f(u.size, W, H));
+    if (stCv.width !== W || stCv.height !== H) { stCv.width = W; stCv.height = H; }
+    gpuShow(stCtx, S, 0, 0, W, H, 0, 0, W, H);
+    stTexNow = A.t;
+    return stCv;
+  } catch (e) { gpuFail("Steadiness", e); return rawSrc; }
+}
+// The layers' picture (colour adjusted, steadied) as a texture, uploaded once a frame.
+let camTexAt = -1;
+function gpuCamTex() {
+  if (camSrc === stCv && stTexNow) return stTexNow;
+  if (camTexAt !== frameNo || !egl.tex.cam) { gpuUpload("cam", camSrc, out.width, out.height); camTexAt = frameNo; }
+  return egl.tex.cam.t;
+}
+
+// Black ink state for pop art (sticky near the cut-off), once a frame.
+const inkAreaCv = document.createElement("canvas"), inkAreaCtx = inkAreaCv.getContext("2d");
+function inkGL() {
+  if (egl.inkFrame === frameNo && egl.inkNow) return egl.inkNow;
+  const W = out.width, H = out.height, sc = Math.min(1, 720 / Math.max(W, H));
+  const w = Math.max(1, Math.round(W * sc)), h = Math.max(1, Math.round(H * sc));
+  const cv = coverage(), thrF = cv.face, thrB = cv.bg;
+  let aT = null;
+  if (thrF !== thrB) {
+    if ($("inkFaceArea").value === "person" && personMask) aT = gpuUpload("inkArea", maskCanvas(personMask), personMask.w, personMask.h);
+    else {
+      const aw = Math.round(w / 2), ah = Math.round(h / 2);
+      inkAreaCv.width = aw; inkAreaCv.height = ah; inkAreaCtx.fillStyle = "#fff";
+      for (const pts of lastFaces) {
+        inkAreaCtx.beginPath();
+        FACE_LOOP.forEach((k, q) => q ? inkAreaCtx.lineTo(pts[k].x * aw, pts[k].y * ah) : inkAreaCtx.moveTo(pts[k].x * aw, pts[k].y * ah));
+        inkAreaCtx.closePath(); inkAreaCtx.fill();
+      }
+      aT = gpuUpload("inkArea", inkAreaCv, aw, ah);
+    }
+  }
+  const s = steadyAmt();
+  const a = egl.inkFlip ? "inkS0" : "inkS1", b = egl.inkFlip ? "inkS1" : "inkS0"; egl.inkFlip = !egl.inkFlip;
+  const useP = s > 0 && egl.inkFrame === frameNo - 1 && egl.tex[b] && egl.tex[b].w === w && egl.tex[b].h === h;
+  const A = gpuFb(a, w, h), B = gpuFb(b, w, h), src = gpuCamTex();
+  gpuPass("ink", A, { S: src, P: B.t, A: aT || src }, (u, g) => {
+    g.uniform2f(u.size, w, h); g.uniform1f(u.thrF, thrF); g.uniform1f(u.thrB, thrB);
+    g.uniform1f(u.hb, s * 9); g.uniform1f(u.useA, aT ? 1 : 0); g.uniform1f(u.useP, useP ? 1 : 0);
+  });
+  egl.inkFrame = frameNo; egl.inkNow = A.t;
+  return A.t;
+}
+// Dots / pop art on the graphics chip: the whole picture is printed once per
+// frame and dot size, then the wanted box is copied onto the canvas.
+function halftoneGL(x, y, w, h, dot, colour, pop, withInk) {
+  if (!gpuWanted()) return false;
+  x = Math.max(0, Math.floor(x)); y = Math.max(0, Math.floor(y));
+  w = Math.min(out.width - x, Math.ceil(w)); h = Math.min(out.height - y, Math.ceil(h));
+  if (w <= 0 || h <= 0) return true;
+  try {
+    const W = out.width, H = out.height, key = [frameNo, dot, colour, pop, withInk, W, H].join();
+    let S = { w: W, h: H };
+    if (egl.screenKey !== key) {
+      const src = gpuCamTex();
+      const f = Math.max(1, dot / 3), sw = Math.max(1, Math.ceil(W / f)), sh = Math.max(1, Math.ceil(H / f));
+      const SM = gpuFb("htSmall", sw, sh);
+      gpuPass("down", SM, { S: src }, (u, g) => { g.uniform2f(u.outSize, sw, sh); g.uniform2f(u.step, f / 3 / W, f / 3 / H); });
+      const dark = darkPaper(), face = $("colPaper").value, bg = $("colPaperBg").value;
+      const pmC = face !== bg ? faceAreaMask($("paperArea").value) : null;
+      const pmT = pmC ? gpuUpload("paperM", pmC, pmC.width, pmC.height) : null;
+      const popDots = pop && $("popShadow").value !== "solid";
+      const kStart = popDots ? coverage().kStart : 0.6;
+      const chans = pop && !dark && !popDots ? ["c", "m", "y"] : colour ? ["c", "m", "y", "k"] : ["k"];
+      const KI = withInk ? inkGL() : null;
+      const dH = +$("dotH").value / 100, dS = +$("dotSh").value / 100, dist = dot * (0.05 + +$("dotFl").value / 100 * 0.45);
+      const sat = +$("colSat").value / 100;
+      S = gpuScreen(W, H);
+      gpuPass("half", S, { S: SM.t, PM: pmT || SM.t, KI: KI || SM.t }, (u, g) => {
+        g.uniform2f(u.size, W, H); g.uniform2f(u.cen, W / 2, H / 2);
+        g.uniform1f(u.dotS, dot); g.uniform1f(u.maxR, dot * 0.6);
+        g.uniform1f(u.sat, pop ? 1.8 * sat : sat); g.uniform1f(u.con, pop ? 1.15 : 1);
+        g.uniform1f(u.dark, dark ? 1 : 0); g.uniform1f(u.colour, colour ? 1 : 0);
+        g.uniform1f(u.kStart, kStart); g.uniform1f(u.popDots, popDots ? 1 : 0);
+        g.uniform1f(u.dH, dH); g.uniform1f(u.sa, dS * 0.45); g.uniform1f(u.sdist, dist); g.uniform1f(u.sblur, dist * 0.9);
+        g.uniform1f(u.fx, out.classList.contains("mirror") ? -1 : 1);
+        g.uniform1f(u.useP, pmT ? 1 : 0); g.uniform1f(u.useK, KI ? 1 : 0);
+        g.uniform1i(u.nch, chans.length);
+        const idx = { c: 0, m: 1, y: 2, k: 3 }, ci = chans.map(c => idx[c]);
+        while (ci.length < 4) ci.push(3);
+        g.uniform4i(u.chs, ...ci);
+        chans.forEach((c, q) => {
+          const a = INKS[c].angle * Math.PI / 180;
+          g.uniform3f(u["ic" + q], ...gpuCol(INKS[c].picker)); g.uniform2f(u["an" + q], Math.cos(a), Math.sin(a));
+        });
+        g.uniform3f(u.papF, ...gpuCol("colPaper")); g.uniform3f(u.papB, ...gpuCol(pmT ? "colPaperBg" : "colPaper"));
+        g.uniform3f(u.kInk, ...gpuCol("colInk"));
+        const isc = Math.min(1, 720 / Math.max(W, H)); g.uniform2f(u.kE, 1 / Math.max(1, Math.round(W * isc)), 1 / Math.max(1, Math.round(H * isc)));
+      });
+      egl.screenKey = key;
+    }
+    gpuShow(ctx, S, x, y, w, h, x, y, w, h);
+    return true;
+  } catch (e) { gpuFail("Dots", e); return false; }
+}
+// Background softening on the graphics chip.
+function blurBackgroundGL() {
+  if (!gpuWanted()) return false;
+  try {
+    const W = out.width, H = out.height, r = +$("bgSoft").value * W / 1280;
+    if (r < 0.3) return true;
+    const src = gpuUpload("outPic", out, W, H);
+    const ds = Math.max(1, Math.min(8, Math.floor(r / 3)));
+    const w = Math.max(1, Math.round(W / ds)), h = Math.max(1, Math.round(H / ds));
+    let cur = src;
+    if (ds > 1) {
+      const D = gpuFb("bsD", w, h);
+      gpuPass("down", D, { S: src }, (u, g) => { g.uniform2f(u.outSize, w, h); g.uniform2f(u.step, ds / 3 / W, ds / 3 / H); });
+      cur = D.t;
+    }
+    const T1 = gpuFb("bsT", w, h), T2 = gpuFb("bsB", w, h), st = r / ds / 2.5;
+    gpuPass("blur4", T1, { S: cur }, (u, g) => { g.uniform2f(u.outSize, w, h); g.uniform2f(u.dir, st / w, 0); });
+    gpuPass("blur4", T2, { S: T1.t }, (u, g) => { g.uniform2f(u.outSize, w, h); g.uniform2f(u.dir, 0, st / h); });
+    const mT = gpuUpload("softM", maskCanvas(personMask), personMask.w, personMask.h);
+    const S = gpuScreen(W, H);
+    gpuPass("softc", S, { B: T2.t, M: mT }, (u, g) => g.uniform2f(u.size, W, H));
+    gpuShow(ctx, S, 0, 0, W, H, 0, 0, W, H);
+    return true;
+  } catch (e) { gpuFail("Softening", e); return false; }
+}
+// Hair relief on the graphics chip (same look as the processor version below).
+function hairGL(mk, area) {
+  if (!gpuWanted()) return false;
+  try {
+    const W = out.width, H = out.height, sc = Math.min(1, 960 / Math.max(W, H));
+    const w = Math.round(W * sc), h = Math.round(H * sc);
+    const blur1 = (srcT, dst, tmpName, sig) => {
+      const T = gpuFb(tmpName, dst.w, dst.h), st = sig / 2.5;
+      gpuPass("blur", T, { S: srcT }, (u, g) => { g.uniform2f(u.outSize, dst.w, dst.h); g.uniform2f(u.dir, st / dst.w, 0); });
+      gpuPass("blur", dst, { S: T.t }, (u, g) => { g.uniform2f(u.outSize, dst.w, dst.h); g.uniform2f(u.dir, 0, st / dst.h); });
+    };
+    const src = gpuCamTex();
+    const L0 = gpuFb("hrL0", w, h);
+    gpuPass("luma", L0, { S: src }, (u, g) => g.uniform2f(u.size, w, h));
+    let L = L0;
+    const tb = +$("hrBlur").value;
+    if (tb) { L = gpuFb("hrL", w, h); blur1(L0.t, L, "hrT", tb * sc); }
+    const rb = Math.max(2, Math.round(5 * w / 960)), LB = gpuFb("hrLb", w, h);
+    blur1(L.t, LB, "hrT", Math.sqrt(rb * (rb + 1) / 3));
+    let MK = null, R = null;
+    const rim = +$("hrRim").value;
+    if (mk) {
+      const mw = Math.round(w / 2), mh = Math.round(h / 2);
+      const mT = gpuUpload("hrM", maskCanvas(mk), mk.w, mk.h);
+      const clip = area === "hair" && personMask;
+      const pT = clip ? gpuUpload("hrP", maskCanvas(personMask), personMask.w, personMask.h) : null;
+      MK = gpuFb("hrMk", mw, mh);
+      gpuPass("hmask", MK, { M: mT, P: pT || mT }, (u, g) => { g.uniform2f(u.size, mw, mh); g.uniform1f(u.useP, pT ? 1 : 0); });
+      if (rim) { R = gpuFb("hrR", mw, mh); blur1(MK.t, R, "hrT2", rim * 1.5 * w / 960 / 2); }
+    }
+    const depth = +$("hrDepth").value / 100, S = gpuScreen(w, h);
+    gpuPass("hair", S, { L: L.t, LB: LB.t, A: MK ? MK.t : L.t, R: R ? R.t : L.t }, (u, g) => {
+      g.uniform2f(u.size, w, h); g.uniform1f(u.useA, MK ? 1 : 0); g.uniform1f(u.useR, R ? 1 : 0);
+      g.uniform1f(u.kH, 40 * depth * depth + 6 * depth); g.uniform1f(u.rimK, rim * 0.12);
+      g.uniform1f(u.dark, +$("hrDark").value / 100 * 0.6); g.uniform1f(u.tint, +$("hrTint").value / 100);
+      g.uniform1f(u.op, +$("hrOp").value / 100); g.uniform1f(u.shine, +$("hrShine").value / 100);
+      g.uniform1f(u.fx, out.classList.contains("mirror") ? -1 : 1);
+      g.uniform3f(u.c1, ...gpuCol("hrC1")); g.uniform3f(u.c2, ...gpuCol("hrC2")); g.uniform3f(u.c3, ...gpuCol("hrC3"));
+    });
+    ctx.save(); ctx.imageSmoothingEnabled = true;
+    gpuShow(ctx, S, 0, 0, w, h, 0, 0, W, H);
+    ctx.restore();
+    return true;
+  } catch (e) { gpuFail("Hair", e); return false; }
+}
 let engGuilTex = { key: "" };
 function engraveGL() {
-  if (!engGLInit()) return false;
+  if (!gpuInit()) return false;
   const { gl } = egl;
   const W = out.width, H = out.height, sc = Math.min(1, 1280 / Math.max(W, H));
   const w = Math.round(W * sc), h = Math.round(H * sc);
-  if (engGlCv.width !== w || engGlCv.height !== h) { engGlCv.width = w; engGlCv.height = h; }
   const sp = Math.max(2, +$("engSpace").value * w / 1280);
   const form = $("engForm").value, fol = +$("engWave").value / 100;
   const area = $("engArea").value, guilOn = $("engGuil").checked && area !== "person";
   const frozen = rawSrc === stillCv;
   // frame in
-  const F = engTex("frame", camSrc.videoWidth || camSrc.width, camSrc.videoHeight || camSrc.height);
-  gl.bindTexture(gl.TEXTURE_2D, F.t); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, camSrc);
+  const F = { t: gpuCamTex() };
   // 1. steadied brightness (ping-pong with last frame's)
   const a = egl.flip ? "lumA" : "lumB", b = egl.flip ? "lumB" : "lumA"; egl.flip = !egl.flip;
   const fresh = !egl.tex[b] || egl.tex[b].w !== w || egl.tex[b].h !== h;
-  const LA = engFb(a, w, h), LB = engFb(b, w, h);
-  engPass("lum", LA, { F: F.t, P: LB.t }, (u, g) => { g.uniform2f(u.size, w, h); g.uniform1f(u.k, frozen || fresh ? 1 : 0.5); });
+  const LA = gpuFb(a, w, h), LB = gpuFb(b, w, h);
+  gpuPass("lum", LA, { F: F.t, P: LB.t }, (u, g) => { g.uniform2f(u.size, w, h); g.uniform1f(u.k, frozen || fresh || stTexNow ? 1 : 0.5); });   // already steadied: no second pass
   // 2. soft blurs at quarter size: local contrast, then waving
   const sw = Math.max(1, Math.round(w / 4)), shh = Math.max(1, Math.round(h / 4));
-  const T1 = engFb("t1", sw, shh), SB = engFb("sb", sw, shh), SW = engFb("sw", sw, shh);
+  const T1 = gpuFb("t1", sw, shh), SB = gpuFb("sb", sw, shh), SW = gpuFb("sw", sw, shh);
   const sL = Math.max(3, sp * 3) * 0.6, sWv = sp * 2.5;
-  const blur = (src, srcW, srcH, dst, sigPx, dx, dy) => engPass("blur", dst, { S: src }, (u, g) => {
+  const blur = (src, srcW, srcH, dst, sigPx, dx, dy) => gpuPass("blur", dst, { S: src }, (u, g) => {
     g.uniform2f(u.outSize, dst.w, dst.h); const st = sigPx / 2.5; g.uniform2f(u.dir, dx * st / srcW, dy * st / srcH); });
   blur(LA.t, w, h, T1, sL, 1, 0); blur(T1.t, w, h, SB, sL, 0, 1);
   const bendOn = form !== "straight" && fol > 0;
@@ -1224,7 +1627,7 @@ function engraveGL() {
   let Mh = null, maskT = null;
   const needM = (area !== "all" || guilOn || form === "wrap") && personMask;
   if (needM) {
-    const mc = maskCanvas(personMask), MT = engTex("mask", mc.width, mc.height);
+    const mc = maskCanvas(personMask), MT = gpuTex("mask", mc.width, mc.height);
     gl.bindTexture(gl.TEXTURE_2D, MT.t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, mc); maskT = MT.t;
   }
   // 3D shape (processor, half size)
@@ -1239,15 +1642,15 @@ function engraveGL() {
     }
     const D = engDepth3D(dw, dh, Mh);
     if (D) {
-      const DT = engTex("depth", dw, dh, "R16F", "RED", "FLOAT");
+      const DT = gpuTex("depth", dw, dh, "R16F", "RED", "FLOAT");
       gl.bindTexture(gl.TEXTURE_2D, DT.t); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.R16F, dw, dh, 0, gl.RED, gl.FLOAT, D); depT = DT.t;
     }
   }
   // 3. line coverage
-  const CV = engFb("cov", w, h);
+  const CV = gpuFb("cov", w, h);
   const a0 = +$("engAngle").value * Math.PI / 180, sets = [a0, a0 + Math.PI / 3, a0 - Math.PI / 3];
-  engPass("cover", CV, { L: LA.t, SB: SB.t, SW: SW.t, DT: depT || SB.t }, (u, g) => {
+  gpuPass("cover", CV, { L: LA.t, SB: SB.t, SW: SW.t, DT: depT || SB.t }, (u, g) => {
     g.uniform2f(u.size, w, h); g.uniform1f(u.sp, sp);
     g.uniform1f(u.con, +$("engCon").value / 100); g.uniform1f(u.hatch, +$("engHatch").value / 100);
     g.uniform1f(u.dash, +$("engDash").value / 100); g.uniform1f(u.det, +$("engDetail").value / 100);
@@ -1262,7 +1665,7 @@ function engraveGL() {
     const gk = [w, h, sp.toFixed(2)].join();
     if (engGuilTex.key !== gk || !egl.tex.guil) {
       const A = engGuilloche(w, h, sp, "x");
-      const GT = engTex("guil", w, h, "R8", "RED", "UNSIGNED_BYTE");
+      const GT = gpuTex("guil", w, h, "R8", "RED", "UNSIGNED_BYTE");
       gl.bindTexture(gl.TEXTURE_2D, GT.t); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, w, h, 0, gl.RED, gl.UNSIGNED_BYTE, A);
       engGuilTex.key = gk;
@@ -1272,8 +1675,8 @@ function engraveGL() {
   // 4. finish, straight onto the layer canvas
   const col = id => hexRGB($(id).value).map(v => v / 255);
   const raise = +$("engRaise").value / 100;
-  gl.clearColor(0, 0, 0, 0); gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.clear(gl.COLOR_BUFFER_BIT);
-  engPass("comp", null, { C: CV.t, L: LA.t, M: maskT || CV.t, G: gT || CV.t }, (u, g) => {
+  const S = gpuScreen(w, h);
+  gpuPass("comp", S, { C: CV.t, L: LA.t, M: maskT || CV.t, G: gT || CV.t }, (u, g) => {
     g.uniform2f(u.size, w, h);
     g.uniform3f(u.ink, ...col("engInk")); g.uniform3f(u.pap, ...col("engPaper")); g.uniform3f(u.gcol, ...col("engGuilCol"));
     g.uniform1f(u.paperOn, $("engPaperOn").checked ? 1 : 0); g.uniform1f(u.op, +$("engOp").value / 100);
@@ -1284,13 +1687,13 @@ function engraveGL() {
     g.uniform1i(u.area, area === "person" ? 1 : area === "bg" ? 2 : 0);
   });
   ctx.save(); ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high";
-  ctx.drawImage(engGlCv, 0, 0, W, H);
+  gpuShow(ctx, S, 0, 0, w, h, 0, 0, W, H);
   ctx.restore();
   return true;
 }
 
 function engraveLayer() {
-  try { if ($("engGPU").checked && engraveGL()) return; } catch (e) { console.warn("Engrave: graphics chip failed, using the processor", e); egl = false; }
+  try { if ($("gpuOn").checked && engraveGL()) return; } catch (e) { console.warn("Engrave: graphics chip failed, using the processor", e); egl = false; }
   // full camera size (up to 1280 px) so fine lines stay crisp
   const W = out.width, H = out.height, sc = Math.min(1, 1280 / Math.max(W, H));
   const w = Math.round(W * sc), h = Math.round(H * sc), n = w * h;
@@ -1724,7 +2127,10 @@ function raisedLines() {
     let cum = 0, bin = 255;
     for (; bin > 0; bin--) { cum += hist[bin]; if (cum >= target) break; }
     const thr = bin / hs;
-    for (let i = 0; i < n; i++) if (S[i] && M[i] < thr) S[i] = 0;
+    // Line steadiness: last frame's lines stay on a little longer (see the outlines)
+    const ls = lineSteadyAmt(), LP = ls && lb.P && lb.P.length === n ? lb.P : null, tk = 1 - 0.4 * ls;
+    for (let i = 0; i < n; i++) if (S[i] && M[i] < (LP && (LP[i] | LP[i - 1] | LP[i + 1] | LP[i - w] | LP[i + w]) ? thr * tk : thr)) S[i] = 0;
+    if (ls) { if (!lb.P || lb.P.length !== n) lb.P = new Uint8Array(n); lb.P.set(S); } else lb.P = null;
   } else {
     // Label every pixel, then mark where the label changes: those are the lines.
     const bd = 2;
@@ -2063,7 +2469,7 @@ function updatePersonMask(now) {
   segmenter.segmentForVideo(rawSrc, now, res => {
     const m = res.confidenceMasks && res.confidenceMasks[0];
     if (!m) return;
-    const data = m.getAsFloat32Array();
+    const data = steadyMask(maskSm, m.getAsFloat32Array());
     // Cut-out delay: keep recent masks and use the one from <delay> ms ago,
     // so the backdrop and other cut-out layers lag behind the person.
     const delay = +$("mDelay").value;
@@ -2104,6 +2510,49 @@ function updatePersonMask(now) {
 }
 const maskHist = [];
 let personMaskFx = null;
+// Cut-out and hair masks are steadied over time like the picture: the small
+// wobble of the edge is averaged out; where a mask really changes (someone
+// moves) it follows at once.
+const maskSm = {}, hairSm = {};
+function steadyMask(st, d) {
+  const s = steadyAmt();
+  if (!s || !st.a || st.a.length !== d.length) return (st.a = Float32Array.from(d));
+  const a = st.a, k = 1 - 0.7 * s;
+  for (let i = 0; i < d.length; i++) {
+    const dd = d[i] - a[i], ad = dd < 0 ? -dd : dd;
+    a[i] += dd * (ad > 0.5 ? 1 : ad < 0.2 ? k : k + (1 - k) * (ad - 0.2) / 0.3);
+  }
+  return a;
+}
+// Face points: steadied with a "One Euro" filter: very calm while the face
+// is still, quick to follow as soon as it moves. Each face gets one speed, so
+// its shape stays as found.
+let sfPrev = [];
+function steadyFaces(faces, now) {
+  const s = steadyAmt();
+  if (!s) { sfPrev = []; return faces; }
+  const minCut = 3 - 2.6 * s, beta = 1.2, used = new Set();
+  const al = (fc, dt) => 1 / (1 + 1 / (2 * Math.PI * fc * dt));
+  const next = faces.map(f => {
+    const cx = (f[33].x + f[263].x) / 2, cy = (f[33].y + f[263].y) / 2;
+    const scale = Math.hypot(f[33].x - f[263].x, f[33].y - f[263].y) || 0.05;
+    let P = null, bd = Infinity;
+    for (const q of sfPrev) {
+      if (used.has(q)) continue;
+      const d = Math.hypot(q.cx - cx, q.cy - cy);
+      if (d < bd && d < scale * 1.5) { bd = d; P = q; }
+    }
+    if (!P || P.pts.length !== f.length || bd > scale * 0.5) return { cx, cy, v: 0, t: now, pts: f.map(q => ({ x: q.x, y: q.y, z: q.z })) };
+    used.add(P);
+    const dt = Math.max(0.001, (now - P.t) / 1000);
+    const v = P.v + (bd / dt / scale - P.v) * al(1, dt);     // speed, in eye distances a second
+    const a = al(minCut + beta * v, dt);
+    const pts = f.map((q, i) => { const o = P.pts[i]; return { x: o.x + (q.x - o.x) * a, y: o.y + (q.y - o.y) * a, z: o.z + (q.z - o.z) * a }; });
+    return { cx: P.cx + (cx - P.cx) * a, cy: P.cy + (cy - P.cy) * a, v, t: now, pts };
+  });
+  sfPrev = next;
+  return next.map(n => n.pts);
+}
 // The cut-out a layer should use: the shifted one if the shift applies to it.
 function maskFor(kind) {
   const t = $("mTarget").value;
@@ -2154,6 +2603,11 @@ function backgroundLayer() {
   for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc >= cnt * 0.02) { lo = v; break; } }
   acc = 0;
   for (let v = 255; v >= 0; v--) { acc += hist[v]; if (acc >= cnt * 0.02) { hi = v; break; } }
+  // Steadiness: the stretch follows gently, and (below) a pixel keeps its
+  // colour band unless it has clearly moved into another one.
+  const sP = steadyAmt(), prevB = sP && poSt.mode === "bands" && poSt.b && poSt.b.length === n ? poSt.b : null;
+  if (sP && poSt.lo !== undefined) { const k = 1 - 0.7 * sP; lo = poSt.lo + (lo - poSt.lo) * k; hi = poSt.hi + (hi - poSt.hi) * k; }
+  poSt.lo = lo; poSt.hi = hi;
   const span = Math.max(1, hi - lo), shift = +$("bgShift").value / 100;
 
   // Three base colours and their tints (mixed toward white).
@@ -2170,9 +2624,11 @@ function backgroundLayer() {
     if (!isBg[i]) continue;
     let t = (L[i] - lo) / span + shift;
     t = t < 0 ? 0 : t > 0.9999 ? 0.9999 : t;
-    const band = (t * 3) | 0;            // 0 dark, 1 mid, 2 light
+    let band = (t * 3) | 0;              // 0 dark, 1 mid, 2 light
+    const pb = prevB ? prevB[i] : -1, mg = 0.05 * sP;
+    if (pb >= 0 && pb !== band && t > pb / 3 - mg && t < (pb + 1) / 3 + mg) band = pb;
     bandMap.data[i] = band;
-    const f = t * 3 - band;              // position inside the band
+    const f = Math.min(1, Math.max(0, t * 3 - band));   // position inside the band
     // Lower part of each band: solid colour block. Upper part: tint dots whose
     // density rises toward the band's light end (ordered dither).
     const split = 1 - amt;
@@ -2184,8 +2640,15 @@ function backgroundLayer() {
     const j = i * 4;
     o[j] = c[0]; o[j + 1] = c[1]; o[j + 2] = c[2]; o[j + 3] = 255;
   }
+  keepBands("bands", sP);
   bgOctx.putImageData(img, 0, 0);
   drawPoster(W, H);
+}
+const poSt = {};
+function keepBands(mode, s) {
+  if (!s) { poSt.b = null; return; }
+  if (!poSt.b || poSt.b.length !== bandMap.data.length) poSt.b = new Int8Array(bandMap.data.length);
+  poSt.b.set(bandMap.data); poSt.mode = mode;
 }
 // Draw the posterized picture. "Whole image + dots on person": the background
 // is drawn flat as usual; on the person the flat colours are multiplied over
@@ -2259,12 +2722,19 @@ function originalColours(w, h, d, isBg, W, H) {
   const img = bgOctx.createImageData(w, h), o = img.data;
   if (!bandMap || bandMap.data.length !== n) bandMap = { data: new Int8Array(n), w, h };
   bandMap.data.fill(-1);
+  const sP = steadyAmt(), prevB = sP && poSt.mode === "orig" && poSt.b && poSt.b.length === n ? poSt.b : null;
+  const dist = (j, c) => { const dr = d[j] - C[c * 3], dg = d[j + 1] - C[c * 3 + 1], db = d[j + 2] - C[c * 3 + 2]; return dr * dr * 2 + dg * dg * 4 + db * db * 3; };
   for (let i = 0; i < n; i++) {
     if (!isBg[i]) continue;
-    const j = i * 4, c = nearest(j);
+    const j = i * 4;
+    let c = nearest(j);
+    // Steadiness: keep last frame's colour unless another one is clearly closer
+    const pc = prevB ? prevB[i] : -1;
+    if (pc >= 0 && pc < k && pc !== c && dist(j, pc) <= dist(j, c) * (1 + 0.8 * sP) + 300 * sP) c = pc;
     bandMap.data[i] = c;
     o[j] = C[c * 3] + shift; o[j + 1] = C[c * 3 + 1] + shift; o[j + 2] = C[c * 3 + 2] + shift; o[j + 3] = 255;
   }
+  keepBands("orig", sP);
   bgOctx.putImageData(img, 0, 0);
   drawPoster(W, H);
 }
@@ -2281,11 +2751,14 @@ function computeOutlines() {
   const blur = +$("olBlur").value;
   olCv.width = w; olCv.height = h;
   olCtx.filter = blur ? `blur(${blur}px)` : "none";
-  olCtx.drawImage(rawSrc, 0, 0, w, h);
+  olCtx.drawImage(steadySrc || rawSrc, 0, 0, w, h);
   olCtx.filter = "none";
   const d = olCtx.getImageData(0, 0, w, h).data;
   if (ob.n !== n) ob = { n, L: new Float32Array(n), M: new Float32Array(n), E: new Uint8Array(n), T: new Uint8Array(n), Q: new Int32Array(n) };
   const { L, M, E, T, Q } = ob;
+  // Line steadiness: an edge that was there last frame stays while it is
+  // still fairly strong; a new one has to be properly strong to appear.
+  const ls = lineSteadyAmt(), P = ls && ob.P ? ob.P : null, thrK = 1 - 0.4 * ls;
   for (let i = 0, j = 0; i < n; i++, j += 4) L[i] = 0.299 * d[j] + 0.587 * d[j + 1] + 0.114 * d[j + 2];
 
   // Edges: brightness change above a threshold set by Detail.
@@ -2313,7 +2786,8 @@ function computeOutlines() {
       const gx = L[i + st] - L[i - st], gy = L[i + st * w] - L[i - st * w];
       const m = Math.abs(gx) + Math.abs(gy);
       const ea = eyB ? EA[(y >> 2) * w4 + (x >> 2)] / 255 : 0;
-      if (m > (ea ? thr + (thrEye - thr) * ea : thr)) { M[i] = m; E[i] = Math.abs(gx) >= Math.abs(gy) ? 1 : 4; }
+      const tt = ea ? thr + (thrEye - thr) * ea : thr;
+      if (m > tt || (P && m > tt * thrK && (P[i] | P[i - 1] | P[i + 1] | P[i - w] | P[i + w]))) { M[i] = m; E[i] = Math.abs(gx) >= Math.abs(gy) ? 1 : 4; }
     }
   }
   if (st > 1) {
@@ -2338,12 +2812,14 @@ function computeOutlines() {
           if (k >= 0 && k < n && E[k] === 1) { E[k] = 2; Q[tail++] = k; }
         }
       }
-      let inEye = 0;
+      let inEye = 0, had = 0;
+      if (P) for (let q = 0; q < tail && !had; q++) had = P[Q[q]];
       if (eyB) for (let q = 0; q < tail; q++) { const i = Q[q]; if (EA[(((i / w) | 0) >> 2) * w4 + ((i % w) >> 2)] > 127) inEye++; }
-      const keep = tail >= (inEye * 2 > tail ? minLen * (1 - 0.85 * eyB) : minLen) ? 3 : 0;   // eye detail is short strokes
+      const keep = tail >= (inEye * 2 > tail ? minLen * (1 - 0.85 * eyB) : minLen) * (had ? 1 - 0.5 * ls : 1) ? 3 : 0;   // eye detail is short strokes; last frame's lines may be shorter
       for (let q = 0; q < tail; q++) E[Q[q]] = keep;
     }
   }
+  if (ls) { if (!ob.P) ob.P = new Uint8Array(n); for (let i = 0; i < n; i++) ob.P[i] = E[i] ? 1 : 0; } else ob.P = null;
   // Flow: thin the edges to 1px centre lines, trace them into chains and
   // smooth those, so drawOutlines can stroke clean anti-aliased curves.
   const fl = +$("olSm").value;
@@ -2453,6 +2929,7 @@ function drawOutlines() {
 const blCv = document.createElement("canvas"), blCtx = blCv.getContext("2d");
 function blurBackground() {
   if (!personMask) return;
+  if (blurBackgroundGL()) return;
   const W = out.width, H = out.height, r = +$("bgSoft").value * W / 1280;
   if (blCv.width !== W || blCv.height !== H) { blCv.width = W; blCv.height = H; }
   blCtx.clearRect(0, 0, W, H);
@@ -2494,7 +2971,7 @@ function hairLayer(now) {
       hairLast = now;
       hairSeg.segmentForVideo(rawSrc, now, res => {
         const ms = res.confidenceMasks; if (!ms || !ms.length) return;
-        const m = ms[ms.length - 1], data = m.getAsFloat32Array();
+        const m = ms[ms.length - 1], data = steadyMask(hairSm, m.getAsFloat32Array());
         if (!hairMask || hairMask.data.length !== data.length)
           hairMask = { data: new Float32Array(data.length), w: m.width, h: m.height };
         hairMask.data.set(data); hairMask.cv = null;
@@ -2502,6 +2979,7 @@ function hairLayer(now) {
     }
     mk = hairMask; if (!mk) return;
   } else if (area === "person") { mk = personMask; if (!mk) return; }
+  if (hairGL(mk, area)) return;
 
   const W = out.width, H = out.height, sc = Math.min(1, 960 / Math.max(W, H));
   const w = Math.round(W * sc), h = Math.round(H * sc), n = w * h;
@@ -2858,16 +3336,18 @@ const srcCv = document.createElement("canvas"), srcCtx = srcCv.getContext("2d");
 let camSrc = video;
 const fgCv = document.createElement("canvas"), fgCtx = fgCv.getContext("2d");
 function updateSource() {
+  const base = steadySource();      // steadied picture (or the camera as it is)
+  steadySrc = base;
   const h = +$("hsvH").value, sat = +$("hsvS").value, v = +$("hsvV").value, c = +$("hsvC").value;
   const on = $("hsvOn").checked, W = out.width, H = out.height;
   const blur = 0;   // background blur now happens after the layers (blurBackground)
   const colOn = on && (h || sat !== 100 || v !== 100 || c !== 100);
-  if (!colOn && !blur) { camSrc = rawSrc; return; }
+  if (!colOn && !blur) { camSrc = base; return; }
   if (srcCv.width !== W || srcCv.height !== H) { srcCv.width = W; srcCv.height = H; }
   const col = colOn ? `hue-rotate(${h}deg) saturate(${sat}%) brightness(${v}%) contrast(${c}%)` : "none";
   // Background blur: draw the whole picture blurred, then the sharp person on top.
   srcCtx.filter = blur ? `${colOn ? col + " " : ""}blur(${blur.toFixed(1)}px)` : col;
-  srcCtx.drawImage(rawSrc, 0, 0, W, H);
+  srcCtx.drawImage(base, 0, 0, W, H);
   srcCtx.filter = "none";
   if (blur) {
     if (fgCv.width !== W || fgCv.height !== H) { fgCv.width = W; fgCv.height = H; }
@@ -2877,7 +3357,7 @@ function updateSource() {
     fgCtx.drawImage(maskCanvas(personMask), 0, 0, W, H);
     fgCtx.filter = col;
     fgCtx.globalCompositeOperation = "source-in";
-    fgCtx.drawImage(rawSrc, 0, 0, W, H);
+    fgCtx.drawImage(base, 0, 0, W, H);
     fgCtx.globalCompositeOperation = "source-over"; fgCtx.filter = "none";
     srcCtx.drawImage(fgCv, 0, 0);
   }
@@ -2895,6 +3375,7 @@ function drawFrame() {
     if (capOn() && capState !== "show") { aimFrame(); return; }
     const frozen = rawSrc === stillCv;
     if (frozen && !stillNeedsDraw(performance.now())) { idleTrack(); return; }
+    frameNo++;
     updateSource();
     ctx.drawImage(camSrc, 0, 0, out.width, out.height);
     const now = performance.now();
@@ -2902,7 +3383,7 @@ function drawFrame() {
       lastTime = now;
       const fr = frOn();
       const live = (landmarker.detectForVideo(fr ? zoomCv : rawSrc, now).faceLandmarks) || [];
-      const faces = fr && frState === "show" ? frFaces : live;   // the frozen frame keeps its own landmarks
+      const faces = fr && frState === "show" ? frFaces : steadyFaces(live, now);   // the frozen frame keeps its own landmarks
       lastFaces = faces;
       facesEl.textContent = "Faces: " + live.length;
       if (fr) {
