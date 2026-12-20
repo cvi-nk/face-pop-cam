@@ -163,10 +163,11 @@
     </div>
     <div class="pop" hidden><h3>Pop art shadows</h3>
     <div class="row"><span class="lbl"><span>Shadows</span></span><select id="popShadow" class="chips" aria-label="Shadows"><option value="solid">Solid black</option><option value="dots">Black dots</option><option value="both">Dots + solid</option></select></div>
-    <label class="row"><span class="lbl"><span>Black dot amount</span><span class="val"></span></span><input id="popK" type="range" min="20" max="300" value="100" data-fmt="pct1"></label>
-    <label class="row"><span class="lbl"><span>Black level: face</span><span id="inkVal" class="val">70</span></span><input id="inkLevel" type="range" min="0" max="200" value="70"></label>
-    <label class="row"><span class="lbl"><span>Black level: background</span><span id="inkBgVal" class="val">70</span></span><input id="inkLevelBg" type="range" min="0" max="200" value="70"></label>
-    <div class="row"><span class="lbl"><span>Face level covers</span></span><select id="inkFaceArea" class="chips" aria-label="Face level covers"><option value="face">Face only</option><option value="person">Whole person</option></select></div>
+    <p style="font-size:12px;opacity:.7;line-height:1.35;margin:0 0 4px">Black is set as a share of the picture, so it stays the same in bright or dim light.</p>
+    <label class="row"><span class="lbl"><span>Black dots</span><span class="val"></span></span><input id="popKCov" type="range" min="0" max="80" value="40" data-fmt="pct1"></label>
+    <label class="row"><span class="lbl"><span>Black on face</span><span class="val"></span></span><input id="inkCovF" type="range" min="0" max="60" value="18" data-fmt="pct1"></label>
+    <label class="row"><span class="lbl"><span>Black on background</span><span class="val"></span></span><input id="inkCovB" type="range" min="0" max="60" value="10" data-fmt="pct1"></label>
+    <div class="row"><span class="lbl"><span>Face share covers</span></span><select id="inkFaceArea" class="chips" aria-label="Face level covers"><option value="face">Face only</option><option value="person">Whole person</option></select></div>
     </div>
 </section>
 <section id="sHsv" class="sheet" hidden>
@@ -319,7 +320,7 @@ import { FaceLandmarker, ImageSegmenter, FilesetResolver } from
   "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
 
 const WASM = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm";
-const APP_VERSION = "2026-12-19h";   // bump on every release
+const APP_VERSION = "2026-12-20a";   // bump on every release
 
 // Version check: fetch the page fresh (skipping every cache) and compare.
 document.getElementById("verNow").textContent = APP_VERSION;
@@ -633,7 +634,8 @@ function halftone(x, y, w, h, dot, colour, pop = false) {
   const balls = dH > 0 ? [] : null;
   // In pop art the black ink layer on top does the darks, so the dots skip black.
   // Pop art on light paper leaves the darks to the black ink layer.
-  const popDots = pop && $("popShadow").value !== "solid", kStart = Math.min(0.85, Math.max(0.1, 0.6 - 0.25 * (+$("popK").value / 100 - 1)));
+  const popDotsPre = pop && $("popShadow").value !== "solid";
+  const popDots = popDotsPre, kStart = popDotsPre ? coverage().kStart : 0.6;
   for (const ch of pop && !dark && !popDots ? ["c", "m", "y"] : colour ? ["c", "m", "y", "k"] : ["k"]) {
     const a = INKS[ch].angle * Math.PI / 180, cos = Math.cos(a), sin = Math.sin(a);
     ctx.fillStyle = $(INKS[ch].picker).value;
@@ -645,7 +647,7 @@ function halftone(x, y, w, h, dot, colour, pop = false) {
         let amt = ink((qx - x) / f, (qy - y) / f, ch);
         // black dots only in the shadows: nothing until the picture is dark
         // enough, then growing quickly to full black
-        if (ch === "k" && popDots) amt = Math.min(1, Math.max(0, (amt - kStart) / (1 - kStart) * 1.4));
+        if (ch === "k" && popDots) amt = kStart >= 1 ? 0 : Math.min(1, Math.max(0, (amt - kStart) / (1 - kStart) * 1.4));
         if (amt < 0.03) continue;
         const r = maxR * Math.sqrt(amt);  // dot area tracks ink amount
         ctx.moveTo(qx + r, qy);
@@ -688,6 +690,78 @@ const FACE_LOOP = (() => {
 const areaCv = document.createElement("canvas");
 const actx = areaCv.getContext("2d", { willReadFrequently: true });
 
+// ---- Black by coverage ----------------------------------------------------
+// The black is set as a share of the picture, not a fixed brightness. Once a
+// frame, a small copy of the whole picture is measured and the brightness
+// cut-off that makes that share black is found (separately for the face and
+// the background, and for the black dots). The cut-offs are smoothed over a
+// few frames so the black doesn't pump, and limited so extreme scenes don't
+// force black onto light greys. A frozen frame (auto-frame) is measured exactly.
+const covCv = document.createElement("canvas"), covCtx = covCv.getContext("2d", { willReadFrequently: true });
+let covAt = -1, covRes = null;
+const covSmooth = {};
+// the value below which `share` of the histogram lies (hist: 256 bins over 0..1)
+function histCut(hist, total, share) {
+  if (total <= 0) return 0;
+  const target = total * share;
+  let cum = 0;
+  for (let b = 0; b < 256; b++) { cum += hist[b]; if (cum >= target) return (b + 1) / 256; }
+  return 1;
+}
+function smoothCut(key, v) {
+  const frozen = rawSrc === stillCv, old = covSmooth[key];
+  return (covSmooth[key] = frozen || old === undefined ? v : old + (v - old) * 0.3);
+}
+function coverage() {
+  if (covAt === lastTime && covRes) return covRes;
+  covAt = lastTime;
+  const W = out.width, H = out.height, sc = Math.min(1, 240 / Math.max(W, H));
+  const w = Math.max(1, Math.round(W * sc)), h = Math.max(1, Math.round(H * sc)), n = w * h;
+  covCv.width = w; covCv.height = h;
+  covCtx.drawImage(camSrc, 0, 0, w, h);
+  const d = covCtx.getImageData(0, 0, w, h).data;
+  // the black dots see the punchier pop colours
+  const sat = +$("colSat").value / 100;
+  covCtx.filter = `saturate(${(1.8 * sat).toFixed(2)}) contrast(1.15)`;
+  covCtx.drawImage(camSrc, 0, 0, w, h);
+  covCtx.filter = "none";
+  const dp = covCtx.getImageData(0, 0, w, h).data;
+  // face / background split, as "Face share covers" says
+  let face = null;
+  if ($("inkFaceArea").value === "person" && personMask) {
+    const pm = personMask; face = new Uint8Array(n);
+    for (let y = 0; y < h; y++) { const my = Math.min(pm.h - 1, (y * pm.h / h) | 0); for (let x = 0; x < w; x++) face[y * w + x] = pm.data[my * pm.w + Math.min(pm.w - 1, (x * pm.w / w) | 0)] >= 0.5 ? 1 : 0; }
+  } else if (lastFaces.length) {
+    covCtx.clearRect(0, 0, w, h); covCtx.fillStyle = "#fff";
+    for (const pts of lastFaces) { covCtx.beginPath(); FACE_LOOP.forEach((k, q) => q ? covCtx.lineTo(pts[k].x * w, pts[k].y * h) : covCtx.moveTo(pts[k].x * w, pts[k].y * h)); covCtx.closePath(); covCtx.fill(); }
+    const a = covCtx.getImageData(0, 0, w, h).data; face = new Uint8Array(n);
+    for (let i = 0; i < n; i++) face[i] = a[i * 4 + 3] > 127 ? 1 : 0;
+  }
+  const hF = new Uint32Array(256), hB = new Uint32Array(256), hK = new Uint32Array(256);
+  let nF = 0, nB = 0;
+  const dark = darkPaper();
+  for (let i = 0, j = 0; i < n; i++, j += 4) {
+    const L = Math.min(255, (0.299 * d[j] + 0.587 * d[j + 1] + 0.114 * d[j + 2]) | 0);
+    if (face && face[i]) { hF[L]++; nF++; } else { hB[L]++; nB++; }
+    // black-dot ink, as the halftone measures it (high = needs a black dot)
+    const r = dp[j], g = dp[j + 1], b = dp[j + 2];
+    const k = dark ? Math.min(r, g, b) : 255 - Math.max(r, g, b);
+    hK[255 - k]++;          // stored inverted, so "share above" becomes "share below"
+  }
+  const lim = v => Math.min(170, Math.max(3, v * 256));   // brightness cut-off limits
+  const sF = +$("inkCovF").value / 100, sB = +$("inkCovB").value / 100, sK = +$("popKCov").value / 100;
+  let bg = nB >= 200 ? lim(histCut(hB, nB, sB)) : null, fc = nF >= 200 ? lim(histCut(hF, nF, sF)) : null;
+  if (bg === null) bg = fc ?? lim(histCut(hF, nF, sB));    // face fills the picture
+  if (fc === null) fc = bg;                                 // no face, or a tiny one
+  // black dots: the ink level above which sK of the picture gets a dot
+  const kStart = Math.min(0.9, Math.max(0.05, 1 - histCut(hK, n, sK)));
+  covRes = {
+    face: sF <= 0 ? -1 : smoothCut("face", fc), bg: sB <= 0 ? -1 : smoothCut("bg", bg),
+    kStart: sK <= 0 ? 2 : smoothCut("k", kStart),
+  };
+  return covRes;
+}
+
 function inkLayer(x, y, w, h) {
   x = Math.max(0, Math.floor(x)); y = Math.max(0, Math.floor(y));
   w = Math.min(out.width - x, Math.ceil(w)); h = Math.min(out.height - y, Math.ceil(h));
@@ -706,7 +780,7 @@ function inkLayer(x, y, w, h) {
   // Which pixels count as "face" (they use the face level; the rest use the
   // background level)? Either the face outline from the face tracker, or the
   // whole person from the cutout model.
-  const thrFace = +$("inkLevel").value, thrBg = +$("inkLevelBg").value;
+  const cv = coverage(), thrFace = cv.face, thrBg = cv.bg;
   let faceA = null;
   if (thrFace !== thrBg) {
     areaCv.width = iw; areaCv.height = ih;
@@ -2329,8 +2403,6 @@ $("effect").onchange = () => {
   document.querySelectorAll(".pop").forEach(el => el.hidden = !pop);
   document.querySelectorAll(".dotsOnly").forEach(el => el.hidden = $("effect").value === "pixel");
 };
-$("inkLevel").oninput = () => $("inkVal").textContent = $("inkLevel").value;
-$("inkLevelBg").oninput = () => $("inkBgVal").textContent = $("inkLevelBg").value;
 $("size").oninput = updateSizeLabel;
 
 // Rail buttons show a green dot while their layer is on.
@@ -2489,7 +2561,7 @@ const getSettings = () => {
 };
 // The app's own default look (chosen by the owner, 2026-12-17). Zoom and pan
 // are left out: they depend on how each camera is placed.
-const DEFAULT_LOOK = {"_maskOn":true,"effect":"pop","mode":"all","size":"7","dotH":"35","dotSh":"27","dotFl":"18","popShadow":"both","popK":"262","inkLevel":"63","inkLevelBg":"22","inkFaceArea":"face","hsvOn":true,"hsvH":"-10","hsvS":"249","hsvV":"96","hsvC":"162","bgOn":true,"bgMode":"orig","bgOp":"81","bgSoft":"1","bgSoftLn":"lines","bgK":"24","bgBlur":"0","bgPix":"1","bgTint":"50","bgAmt":"50","bgShift":"-16","bgEdge":"39","bg1":"#1d3557","bg2":"#e63946","bg3":"#f4c95d","lnOn":true,"lnSrc":"edges","lnAmt":"355","lnMin":"59","lnBlur":"2","lnStr":"1","lnSm":"1","lnW":"0.4","lnBev":"7","lnH":"30","lnSd":"3","lnSb":"4","lnSa":"65","lnAvoid":false,"lnGap":"9","lnOvl":"60","hrOn":true,"hrArea":"hair","hrC1":"#000000","hrC2":"#3ec6d8","hrC3":"#eef2f2","hrDepth":"49","hrShine":"75","hrBlur":"0","hrDark":"17","hrTint":"29","hrRim":"7","hrOp":"100","olOn":true,"olArea":"all","olCol":"#050505","olW":"1","olDet":"124","olBlur":"2","olSm":"4","olMin":"54","olOp":"87","olTop":true,"wsOn":true,"wsCol":"#03fc41","wsAmt":"6","wsMode":"color","palette":"custom","colSat":"57","colC":"#00ffff","colM":"#ff00ff","colY":"#ffff00","colK":"#141414","colPaper":"#b6f0fc","colPaperBg":"#dff37c","colInk":"#121014","lnCol":"#e7dfdf","paperArea":"person","dispFit":"fill","capMode":"live","capBox":"46","capHold":"800","capShow":"60","frFill":"80","frShow":"10","mTarget":"paper","mOffX":"2","mOffY":"2","mDelay":"0","mTrail":"0","dispAuto":true,"dispGal":true,"dispWake":true,"dispIdle":true};
+const DEFAULT_LOOK = {"_maskOn":true,"effect":"pop","mode":"all","size":"7","dotH":"35","dotSh":"27","dotFl":"18","popShadow":"both","popKCov":"40","inkCovF":"18","inkCovB":"10","inkFaceArea":"face","hsvOn":true,"hsvH":"-10","hsvS":"249","hsvV":"96","hsvC":"162","bgOn":true,"bgMode":"orig","bgOp":"81","bgSoft":"1","bgSoftLn":"lines","bgK":"24","bgBlur":"0","bgPix":"1","bgTint":"50","bgAmt":"50","bgShift":"-16","bgEdge":"39","bg1":"#1d3557","bg2":"#e63946","bg3":"#f4c95d","lnOn":true,"lnSrc":"edges","lnAmt":"355","lnMin":"59","lnBlur":"2","lnStr":"1","lnSm":"1","lnW":"0.4","lnBev":"7","lnH":"30","lnSd":"3","lnSb":"4","lnSa":"65","lnAvoid":false,"lnGap":"9","lnOvl":"60","hrOn":true,"hrArea":"hair","hrC1":"#000000","hrC2":"#3ec6d8","hrC3":"#eef2f2","hrDepth":"49","hrShine":"75","hrBlur":"0","hrDark":"17","hrTint":"29","hrRim":"7","hrOp":"100","olOn":true,"olArea":"all","olCol":"#050505","olW":"1","olDet":"124","olBlur":"2","olSm":"4","olMin":"54","olOp":"87","olTop":true,"wsOn":true,"wsCol":"#03fc41","wsAmt":"6","wsMode":"color","palette":"custom","colSat":"57","colC":"#00ffff","colM":"#ff00ff","colY":"#ffff00","colK":"#141414","colPaper":"#b6f0fc","colPaperBg":"#dff37c","colInk":"#121014","lnCol":"#e7dfdf","paperArea":"person","dispFit":"fill","capMode":"live","capBox":"46","capHold":"800","capShow":"60","frFill":"80","frShow":"10","mTarget":"paper","mOffX":"2","mOffY":"2","mDelay":"0","mTrail":"0","dispAuto":true,"dispGal":true,"dispWake":true,"dispIdle":true};
 const DEFAULTS = { ...getSettings(), ...DEFAULT_LOOK };
 function applySettings(st) {
   for (const el of controls) {
