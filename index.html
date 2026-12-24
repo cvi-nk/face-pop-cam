@@ -318,8 +318,9 @@
     <label class="row capAny"><span class="lbl"><span>Hold still for</span><span class="val"></span></span><input id="capHold" type="range" min="200" max="3000" step="100" value="800" data-fmt="ms"></label>
     <label class="row capStill"><span class="lbl"><span>Show the still for</span><span class="val"></span></span><input id="capShow" type="range" min="3" max="120" value="15" data-fmt="sec"></label>
     <label class="row capFrame"><span class="lbl"><span>Face size on screen</span><span class="val"></span></span><input id="frFill" type="range" min="40" max="95" value="80" data-fmt="pct1"></label>
-    <label class="row capFrame"><span class="lbl"><span>Show each frame for</span><span class="val"></span></span><input id="frShow" type="range" min="1" max="60" value="10" data-fmt="sec"></label>
-    <p class="capFrame" style="font-size:13px;opacity:.75;line-height:1.4;margin:0">Auto-frame shows the full camera view with your effects. The first person to hold still is zoomed in on, with their eyes on the golden ratio (right of centre on a landscape screen, above centre on a portrait one). The picture then freezes for the set time and zooms back out, ready for the next person who holds still. If several hold still at the same moment, the closest one wins. The Zoom sliders above don't apply in this mode. Zooming in far makes the picture softer.</p>
+    <label class="row capFrame"><span class="lbl"><span>Show each frame for</span><span class="val"></span></span><input id="frDur" type="range" min="0" max="16" value="6" data-fmt="frdur"></label>
+    <label class="row frLiveRow"><span class="lbl"><span>Switch person every</span><span class="val"></span></span><input id="frTurn" type="range" min="2" max="120" value="10" data-fmt="sec"></label>
+    <p class="capFrame" style="font-size:13px;opacity:.75;line-height:1.4;margin:0">Auto-frame shows the full camera view with your effects. The first person to hold still is zoomed in on, with their eyes on the golden ratio (right of centre on a landscape screen, above centre on a portrait one). The picture then freezes for the set time (up to 5 minutes), then the next person who holds still is framed; people take turns. At the far left, "Live", the framed person stays live video: the framing follows them smoothly, and every "Switch person every" it moves on to the next person holding still (if nobody else is, it stays). If several hold still at the same moment, the closest one wins. The Zoom sliders above don't apply in this mode. Zooming in far makes the picture softer.</p>
     <p class="capStill" style="font-size:13px;opacity:.75;line-height:1.4;margin:0">In still mode the screen shows the plain camera with two yellow stars. When someone holds their eyes on the stars, the app takes a still (kept in memory only, never saved) and shows it with all the effects, then goes back to the camera. The stars sit on the golden ratio: right of centre on a landscape screen, above centre on a portrait one.</p>
     <h3>Steadiness &amp; speed</h3>
     <label class="row"><span class="lbl"><span>Steadiness</span><span class="val"></span></span><input id="steady" type="range" min="0" max="100" value="50" data-fmt="pct1"></label>
@@ -348,7 +349,12 @@ import { FaceLandmarker, ImageSegmenter, FilesetResolver } from
   "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
 
 const WASM = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm";
-const APP_VERSION = "2026-12-20f";   // bump on every release
+const APP_VERSION = "2026-12-24a";   // bump on every release
+// "Show each frame for": stepped, so short times are easy to pick. 0 = Live.
+const FR_STEPS = [0, 0.5, 1, 2, 3, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240, 300];
+const frDur = () => FR_STEPS[+$("frDur").value] ?? 10;
+const frLiveMode = () => frDur() === 0;
+const frDurText = v => v === 0 ? "Live" : v < 60 ? v + " s" : v / 60 + " min";
 
 // Version check: fetch the page fresh (skipping every cache) and compare.
 document.getElementById("verNow").textContent = APP_VERSION;
@@ -2437,7 +2443,7 @@ document.querySelectorAll("input.pal").forEach(el =>
 document.querySelectorAll("#ui input[type=range]").forEach(r => {
   const v = r.closest(".row")?.querySelector(".val");
   if (!v || v.id) return;   // size and black levels update their own
-  const show = () => v.textContent = r.dataset.fmt === "pct" ? (r.value / 10) + "%" : r.dataset.fmt === "pct1" ? r.value + "%" : r.dataset.fmt === "deg" ? r.value + "°" : r.dataset.fmt === "ms" ? (r.value / 1000).toFixed(2) + " s" : r.dataset.fmt === "sec" ? r.value + " s" : r.value;
+  const show = () => v.textContent = r.dataset.fmt === "pct" ? (r.value / 10) + "%" : r.dataset.fmt === "pct1" ? r.value + "%" : r.dataset.fmt === "deg" ? r.value + "°" : r.dataset.fmt === "ms" ? (r.value / 1000).toFixed(2) + " s" : r.dataset.fmt === "sec" ? r.value + " s" : r.dataset.fmt === "frdur" ? frDurText(FR_STEPS[r.value]) : r.value;
   r.addEventListener("input", show); show();
 });
 
@@ -3126,7 +3132,8 @@ function idleTrack() {
   const live = (landmarker.detectForVideo(zoomCv, now).faceLandmarks) || [];
   facesEl.textContent = "Faces: " + live.length;
   frTrack(live, now);
-  if (!adjustingNow() && hold.hidden && now - frT0 >= +$("frShow").value * 1000 - holdLead) {
+  if (frLiveMode()) { frState = "watch"; markDirty(); return; }   // switched to Live: back to the live picture
+  if (!adjustingNow() && hold.hidden && now - frT0 >= frDur() * 1000 - holdLead) {
     const pick = frPick(now);
     if (pick) frSnap(pick, live, now);     // the screen holds a finished picture right now
   }
@@ -3144,6 +3151,13 @@ function updateZoom() {
   if (frOn()) {                         // auto-frame: zoomCv always holds the live full view (for watching faces)
     if (zoomCv.width !== W || zoomCv.height !== H) { zoomCv.width = W; zoomCv.height = H; }
     zoomCtx.drawImage(video, 0, 0, W, H);
+    if (frState === "live" && frCrop) {          // live framing: the crop, from the live view
+      const vw = video.videoWidth, vh = video.videoHeight, c = frCrop, ch = c.w * vh / vw, k = W / vw;
+      if (frLiveCv.width !== W || frLiveCv.height !== H) { frLiveCv.width = W; frLiveCv.height = H; }
+      frLiveCtx.imageSmoothingEnabled = true; frLiveCtx.imageSmoothingQuality = "high";
+      frLiveCtx.drawImage(zoomCv, c.x * k, c.y * k, c.w * k, ch * k, 0, 0, W, H);
+      frDrawn = { ...c }; rawSrc = frLiveCv; return;
+    }
     rawSrc = frState === "show" ? stillCv : zoomCv; return;
   }
   // Always work from a copy of the frame at the canvas size, zoomed or not.
@@ -3191,7 +3205,42 @@ function eyeBox() {
 // view, the last frame stays up. Cuts are instant.
 const frOn = () => $("capMode").value === "frame";
 let frState = "watch", frT0 = 0, frTracks = [], frFaces = [];
-$("capMode").addEventListener("change", () => { frState = "watch"; frTracks = []; if (typeof hold !== "undefined") hold.hidden = true; });
+// Live framing: the framed person stays live video. The crop eases toward
+// where they should be framed, and only moves once they have moved a bit,
+// so the framing stays calm. People still take turns on a timer.
+const frLiveCv = document.createElement("canvas"), frLiveCtx = frLiveCv.getContext("2d");
+let frCur = null, frCrop = null, frGoal = null, frDrawn = null;
+function frCut(pick, now) {
+  frCur = pick; pick.shown = now; frT0 = now; frState = "live";
+  frCrop = frGoal = null;
+  // a new picture: start the steadying afresh
+  if (egl) egl.stFresh = true;
+  sfPrev = []; maskSm.a = null; hairSm.a = null;
+}
+function frLiveStep(now) {
+  if (frCur && !frTracks.includes(frCur)) frCur = null;      // they left: keep the framing where it was
+  if (!frCur || now - frT0 >= +$("frTurn").value * 1000) {
+    const pick = frPick(now);
+    if (pick && pick !== frCur) frCut(pick, now);
+  }
+  if (frState !== "live" || !frCur || frCur.seen !== now) return;
+  // which golden line: flips only once the head has clearly turned
+  const yy = out.classList.contains("mirror") ? -frCur.f.yaw : frCur.f.yaw;
+  if (frCur.side === undefined) frCur.side = yy > 0.04;
+  else if (frCur.side && yy < -0.04) frCur.side = false;
+  else if (!frCur.side && yy > 0.12) frCur.side = true;
+  const c = frTarget(frCur.f, frCur.side);
+  if (!frGoal || Math.abs(c.x - frGoal.x) > 0.04 * frGoal.w || Math.abs(c.y - frGoal.y) > 0.04 * frGoal.w || Math.abs(c.w - frGoal.w) > 0.06 * frGoal.w) frGoal = c;
+  if (!frCrop) { frCrop = { ...frGoal }; return; }
+  const a = Math.max(0.12, 1 - 0.85 * +$("steady").value / 100);
+  for (const k of ["x", "y", "w"]) frCrop[k] += (frGoal[k] - frCrop[k]) * a;
+}
+// live landmarks (full view) mapped into the crop on screen
+function frMap(live, c) {
+  const vw = video.videoWidth, vh = video.videoHeight, ch = c.w * vh / vw;
+  return live.map(f => f.map(q => ({ x: (q.x * vw - c.x) / c.w, y: (q.y * vh - c.y) / ch, z: q.z * vw / c.w })));
+}
+$("capMode").addEventListener("change", () => { frState = "watch"; frTracks = []; frCur = frCrop = frGoal = null; if (typeof hold !== "undefined") hold.hidden = true; });
 // Pick whose turn it is among the people holding still right now.
 function frPick(now) {
   const hold = +$("capHold").value;
@@ -3213,7 +3262,7 @@ function frSnap(pick, live, now) {
   if (stillCv.width !== W || stillCv.height !== H) { stillCv.width = W; stillCv.height = H; }
   stillCtx.imageSmoothingEnabled = true; stillCtx.imageSmoothingQuality = "high";
   stillCtx.drawImage(zoomCv, c.x * k, c.y * k, c.w * k, ch * k, 0, 0, W, H);
-  frFaces = live.map(f => f.map(q => ({ x: (q.x * vw - c.x) / c.w, y: (q.y * vh - c.y) / ch, z: q.z * vw / c.w })));
+  frFaces = frMap(live, c);
   pick.shown = now; frState = "show"; frT0 = now;
   holdScreen(now); markDirty();
 }
@@ -3275,7 +3324,7 @@ function frTrack(faces, now) {
 }
 // Crop that makes the face fill most of the screen with the eyes on the
 // golden ratio: right of centre (landscape) or above centre (portrait).
-function frTarget(f) {
+function frTarget(f, side) {
   const vw = video.videoWidth, vh = video.videoHeight, W = out.width;
   const A = visibleArea(), land = A.vw >= A.vh, fill = +$("frFill").value / 100;
   const k = W / vw;                       // canvas pixels per camera pixel at full view
@@ -3286,7 +3335,7 @@ function frTarget(f) {
   // puts it on the left line, looking left puts it on the right line. A face
   // looking straight ahead keeps the right line.
   const mir = out.classList.contains("mirror");
-  const lookRight = (mir ? -f.yaw : f.yaw) > 0.04;                    // as seen on screen
+  const lookRight = side ?? (mir ? -f.yaw : f.yaw) > 0.04;                    // as seen on screen
   let tx = land ? A.vx + A.vw * (lookRight ? 0.382 : 0.618) : A.vx + A.vw / 2;
   const ty = land ? A.vy + A.vh * 0.45 : A.vy + A.vh * 0.382;
   if (mir) tx = W - tx;                                               // back to canvas pixels
@@ -3383,15 +3432,20 @@ function drawFrame() {
       lastTime = now;
       const fr = frOn();
       const live = (landmarker.detectForVideo(fr ? zoomCv : rawSrc, now).faceLandmarks) || [];
-      const faces = fr && frState === "show" ? frFaces : steadyFaces(live, now);   // the frozen frame keeps its own landmarks
+      let faces = fr && frState === "show" ? frFaces : fr && frState === "live" && rawSrc === frLiveCv ? [] : steadyFaces(live, now);   // the frozen frame keeps its own landmarks
       lastFaces = faces;
       facesEl.textContent = "Faces: " + live.length;
       if (fr) {
         frTrack(live, now);
+        if (frLiveMode() !== (frState === "live") && frState !== "watch") { frState = "watch"; frCur = frCrop = frGoal = null; }   // the setting changed
+        if (frLiveMode()) {
+          frLiveStep(now);
+          if (frState === "live" && frDrawn && rawSrc === frLiveCv) lastFaces = faces = steadyFaces(frMap(live, frDrawn), now);
+        } else
         // next frame when the time is up (or straight away while nothing is framed yet)
         // start building the next one early, by about as long as a build takes,
         // so it appears on time
-        if (hold.hidden && !adjustingNow() && (frState !== "show" || now - frT0 >= +$("frShow").value * 1000 - holdLead)) {
+        if (hold.hidden && !adjustingNow() && (frState !== "show" || now - frT0 >= frDur() * 1000 - holdLead)) {
           const pick = frPick(now);
           // snap once this frame is fully drawn, so the cover shows a finished picture
           if (pick) frPending = [pick, live];
@@ -3555,7 +3609,9 @@ function syncCapMode() {
   document.querySelectorAll(".capStill").forEach(el => el.hidden = m !== "still");
   document.querySelectorAll(".capFrame").forEach(el => el.hidden = m !== "frame");
   document.querySelectorAll(".capAny").forEach(el => el.hidden = m === "live");
+  document.querySelectorAll(".frLiveRow").forEach(el => el.hidden = m !== "frame" || !frLiveMode());
 }
+$("frDur").addEventListener("input", syncCapMode);
 $("capMode").addEventListener("change", syncCapMode); syncCapMode();
 function syncLnMode() {
   const edges = $("lnSrc").value === "edges", av = $("lnAvoid").checked;
@@ -3668,7 +3724,7 @@ const getSettings = () => {
 };
 // The app's own default look (chosen by the owner, 2026-12-17). Zoom and pan
 // are left out: they depend on how each camera is placed.
-const DEFAULT_LOOK = {"_maskOn":true,"effect":"pop","mode":"all","size":"7","dotH":"35","dotSh":"27","dotFl":"18","popShadow":"both","popKCov":"40","inkCovF":"18","inkCovB":"10","inkFaceArea":"face","hsvOn":true,"hsvH":"-10","hsvS":"249","hsvV":"96","hsvC":"162","bgOn":true,"bgMode":"orig","bgOp":"81","bgSoft":"1","bgSoftLn":"lines","bgK":"24","bgBlur":"0","bgPix":"1","bgTint":"50","bgAmt":"50","bgShift":"-16","bgEdge":"39","bg1":"#1d3557","bg2":"#e63946","bg3":"#f4c95d","lnOn":true,"lnSrc":"edges","lnAmt":"355","lnMin":"59","lnBlur":"2","lnStr":"1","lnSm":"1","lnW":"0.4","lnBev":"7","lnH":"30","lnSd":"3","lnSb":"4","lnSa":"65","lnAvoid":false,"lnGap":"9","lnOvl":"60","hrOn":true,"hrArea":"hair","hrC1":"#000000","hrC2":"#3ec6d8","hrC3":"#eef2f2","hrDepth":"49","hrShine":"75","hrBlur":"0","hrDark":"17","hrTint":"29","hrRim":"7","hrOp":"100","olOn":true,"olArea":"all","olCol":"#050505","olW":"1","olDet":"124","olBlur":"2","olSm":"4","olMin":"54","olOp":"87","olTop":true,"wsOn":true,"wsCol":"#03fc41","wsAmt":"6","wsMode":"color","palette":"custom","colSat":"57","colC":"#00ffff","colM":"#ff00ff","colY":"#ffff00","colK":"#141414","colPaper":"#b6f0fc","colPaperBg":"#dff37c","colInk":"#121014","lnCol":"#e7dfdf","paperArea":"person","dispFit":"fill","capMode":"live","capBox":"46","capHold":"800","capShow":"60","frFill":"80","frShow":"10","mTarget":"paper","mOffX":"2","mOffY":"2","mDelay":"0","mTrail":"0","dispAuto":true,"dispGal":true,"dispWake":true,"dispIdle":true};
+const DEFAULT_LOOK = {"_maskOn":true,"effect":"pop","mode":"all","size":"7","dotH":"35","dotSh":"27","dotFl":"18","popShadow":"both","popKCov":"40","inkCovF":"18","inkCovB":"10","inkFaceArea":"face","hsvOn":true,"hsvH":"-10","hsvS":"249","hsvV":"96","hsvC":"162","bgOn":true,"bgMode":"orig","bgOp":"81","bgSoft":"1","bgSoftLn":"lines","bgK":"24","bgBlur":"0","bgPix":"1","bgTint":"50","bgAmt":"50","bgShift":"-16","bgEdge":"39","bg1":"#1d3557","bg2":"#e63946","bg3":"#f4c95d","lnOn":true,"lnSrc":"edges","lnAmt":"355","lnMin":"59","lnBlur":"2","lnStr":"1","lnSm":"1","lnW":"0.4","lnBev":"7","lnH":"30","lnSd":"3","lnSb":"4","lnSa":"65","lnAvoid":false,"lnGap":"9","lnOvl":"60","hrOn":true,"hrArea":"hair","hrC1":"#000000","hrC2":"#3ec6d8","hrC3":"#eef2f2","hrDepth":"49","hrShine":"75","hrBlur":"0","hrDark":"17","hrTint":"29","hrRim":"7","hrOp":"100","olOn":true,"olArea":"all","olCol":"#050505","olW":"1","olDet":"124","olBlur":"2","olSm":"4","olMin":"54","olOp":"87","olTop":true,"wsOn":true,"wsCol":"#03fc41","wsAmt":"6","wsMode":"color","palette":"custom","colSat":"57","colC":"#00ffff","colM":"#ff00ff","colY":"#ffff00","colK":"#141414","colPaper":"#b6f0fc","colPaperBg":"#dff37c","colInk":"#121014","lnCol":"#e7dfdf","paperArea":"person","dispFit":"fill","capMode":"live","capBox":"46","capHold":"800","capShow":"60","frFill":"80","frDur":"6","mTarget":"paper","mOffX":"2","mOffY":"2","mDelay":"0","mTrail":"0","dispAuto":true,"dispGal":true,"dispWake":true,"dispIdle":true};
 const DEFAULTS = { ...getSettings(), ...DEFAULT_LOOK };
 function applySettings(st) {
   for (const el of controls) {
